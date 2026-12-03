@@ -295,7 +295,8 @@ class IntegrityRules(LegacyRepair):
         open_entries = [
             line for line in entry_lines(source) if not line.startswith(("- [x]", "- [DEFERRED]"))
         ]
-        self.assertEqual(entry_lines(self.sequence.read_text(encoding="utf-8")), open_entries)
+        parked = [line for line in entry_lines(source) if line.startswith("- [DEFERRED]")]
+        self.assertEqual(entry_lines(self.sequence.read_text(encoding="utf-8")), open_entries + parked)
         stored = [
             url
             for seq in IMPORTED

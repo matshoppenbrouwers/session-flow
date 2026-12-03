@@ -150,7 +150,7 @@ Stage 1 additionally compares the generated sequence at `storage.sequence_path` 
 
 | Drift | Repair |
 |---|---|
-| A derived view disagrees with the records (a hand-edited sequence, an open item with no row, a done, deferred or cancelled item still listed) | `render` |
+| A derived view disagrees with the records (a hand-edited sequence, an open item with no row, a done or cancelled item still listed, a deferred item outside Parked) | `render` |
 | A journal entry is half-applied | `reconcile`, which finishes known partial applications and stops on unexplained divergence |
 | An identity is missing from `tombstones` | Re-run the same `import` over the same source: only the allocation-index write is planned, and any stored record that differs refuses instead |
 

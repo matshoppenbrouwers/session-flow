@@ -188,7 +188,7 @@ A small job can use only `intent.md`. Larger jobs keep their specification, plan
 
 `/session-verify` separately writes its reports, logs and probes under `_verification/` at the project root (`verification/` if the project prefers).
 
-The **sequence** at `_devdocs/SEQUENCE.md` is the backlog you read: one line per open work item in stored display order. Done, deferred and cancelled items keep their records and task views but leave the sequence. Selection for execution separately considers readiness and priority.
+The **sequence** at `_devdocs/SEQUENCE.md` is the backlog you read: one line per open work item in stored display order, then a closing Parked section that lists deferred items. Done and cancelled items keep their records and task views but leave the sequence. Selection for execution separately considers readiness and priority.
 
 ```
 - [ ] SEQ-007 P2: Add rate limiting to the API → work/seq-007/tasks/_index.md
@@ -198,7 +198,7 @@ The **sequence** at `_devdocs/SEQUENCE.md` is the backlog you read: one line per
 
 **The sequence is generated output, not a file you edit.** Change its underlying work item through the plugin. Editing the sequence does not update stored records, and a later render replaces those edits. `/session-repair` reports a hand-edited sequence as drift before applying repairs. The line grammar is in [references/sequence-grammar.md](references/sequence-grammar.md).
 
-Import still reads `[DEFERRED]` in a pre-import sequence. Generated sequences omit deferred and cancelled items; read their lifecycle with `show`. No `SEQ-NNN` is ever reused: the runtime reserves new identities under the work-root lock, against both stored items and the tombstone index.
+Import still reads `[DEFERRED]` in a pre-import sequence. Generated sequences list deferred items under Parked and omit cancelled ones; read a cancelled item's lifecycle with `show`. No `SEQ-NNN` is ever reused: the runtime reserves new identities under the work-root lock, against both stored items and the tombstone index.
 
 `[auto]` marks an entry captured on your behalf by `/session-gatekeeper`. You can ask the plugin to retire it. Capture alone does not authorize implementation. `/session-groom` reports these items separately, `/session-next` prefers a ready manual entry of the same priority, and `/session-status` counts them.
 

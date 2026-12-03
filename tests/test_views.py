@@ -189,12 +189,13 @@ class RoundTrip(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(item["text"], encoding="utf-8")
 
-    def test_the_regenerated_view_matches_the_open_source_entries(self):
+    def test_the_regenerated_view_lists_open_source_entries_then_parked_ones(self):
         views.render(self.request)
         generated = Path(self.request["sequence_path"]).read_text(encoding="utf-8")
         source = sequence_lines(self.source.read_text(encoding="utf-8"))
         open_entries = [line for line in source if not line.startswith(("- [x]", "- [DEFERRED]"))]
-        self.assertEqual(sequence_lines(generated), open_entries)
+        parked = [line for line in source if line.startswith("- [DEFERRED]")]
+        self.assertEqual(sequence_lines(generated), open_entries + parked)
 
     def test_a_done_item_leaves_the_view_but_keeps_its_record(self):
         views.render(self.request)
@@ -208,7 +209,8 @@ class RoundTrip(unittest.TestCase):
         views.render(self.request)
         regenerated = sequence_path.read_text(encoding="utf-8")
         self.assertNotIn("SEQ-999", regenerated)
-        self.assertNotIn("SEQ-102", regenerated)
+        self.assertIn("\n## Parked\n", regenerated)
+        self.assertIn("- [DEFERRED] SEQ-102 P3: Rewrite the colour picker", regenerated)
         self.assertIn("- [ ] SEQ-103 P1: Fix the retry backoff", regenerated)
 
     def test_a_dropped_record_drops_its_entry(self):
@@ -265,21 +267,24 @@ class GeneratedSequence(unittest.TestCase):
                 records.render_record(task, f"Task for {state}", ""), encoding="utf-8"
             )
 
-    def test_only_open_items_and_their_notes_are_listed_without_changing_records_or_ids(self):
+    def test_open_items_then_parked_ones_are_listed_without_changing_records_or_ids(self):
         before = tree(self.work)
         result = views.render(self.request)
         generated = Path(self.request["sequence_path"]).read_text(encoding="utf-8")
         self.assertEqual(
             [entry["seq"] for entry in views.parse_sequence(generated)["entries"]],
-            ["SEQ-301", "SEQ-302", "SEQ-303", "SEQ-304"],
+            ["SEQ-301", "SEQ-302", "SEQ-303", "SEQ-304", "SEQ-306"],
         )
+        open_part, _, parked_part = generated.partition("\n## Parked\n")
+        self.assertNotIn("SEQ-306", open_part)
+        self.assertIn("- [DEFERRED] SEQ-306 P3: deferred", parked_part)
         self.assertEqual(result["items"], 7)
         for path, content in before.items():
             self.assertEqual((self.work / path).read_bytes(), content, path)
         for index, state in enumerate(self.states, start=1):
             seq = f"SEQ-{300 + index}"
             with self.subTest(lifecycle=state):
-                self.assertEqual(f"note for {seq}" in generated, index <= 4)
+                self.assertEqual(f"note for {seq}" in generated, state in views.OPEN_STATES + ("deferred",))
                 task_view = self.work / seq.lower() / "tasks" / "_index.md"
                 self.assertIn(f"{seq}/A1 | {state} |", task_view.read_text(encoding="utf-8"))
         self.assertEqual(store.next_item_id(self.work), "SEQ-308")
@@ -508,7 +513,8 @@ class ImportApplied(LegacyImport):
         generated = (self.project / "_devdocs" / "SEQUENCE.md").read_text(encoding="utf-8")
         source = sequence_lines(self.source.read_text(encoding="utf-8"))
         open_entries = [line for line in source if not line.startswith(("- [x]", "- [DEFERRED]"))]
-        self.assertEqual(sequence_lines(generated), open_entries)
+        parked = [line for line in source if line.startswith("- [DEFERRED]")]
+        self.assertEqual(sequence_lines(generated), open_entries + parked)
 
     def test_the_round_trip_comparison_is_what_reports_success(self):
         self.assertEqual(self.result["verification"], {

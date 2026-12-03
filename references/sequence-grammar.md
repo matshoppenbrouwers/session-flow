@@ -31,12 +31,15 @@ The sequence is a flat list of one-line entries in stored display order, one per
 
 Comment lines beneath an entry are the record's `notes`, re-emitted in order.
 
-**Only open items are listed.** Items whose lifecycle is `done`, `deferred`, or `cancelled` keep
-their records, task views and identities, but `render` leaves them out of the sequence along with
-their comment lines. Read their lifecycle with `show` instead. Import still reads `[x]` as `done`
-and `[DEFERRED]` as `deferred` in a pre-import sequence; its round-trip check compares every entry,
-including those omitted from the generated view. Reopening an item makes it visible again in its
-stored display order.
+**Open items first, then parked ones.** Open items are listed in stored display order. Items whose
+lifecycle is `deferred` follow under a closing `## Parked` heading, marked `[DEFERRED]` with their
+comment lines, so work kept for later stays visible but apart; the heading appears only when such an
+item exists. Items whose lifecycle is `done` or `cancelled` keep their records, task views and
+identities, but `render` leaves them out of the sequence along with their comment lines; read their
+lifecycle with `show`. Import still reads `[x]` as `done` and `[DEFERRED]` as `deferred` in a
+pre-import sequence; its round-trip check compares every entry, including those omitted from the
+generated view. Reopening a deferred item moves it back among the open items in its stored display
+order.
 
 **The open marker is lossy, deliberately.** `captured`, `accepted`, `active`, and `blocked` all
 render `[ ]`, so an open checkbox tells you an item is not finished and nothing more. It is not
@@ -110,8 +113,8 @@ grooms marked items normally but reports them separately; `/session-status` coun
 
 ## `[DEFERRED]` and identities that are never reused
 
-`[DEFERRED]` in a pre-import sequence retires an item without doing it. Deferred and cancelled items
-are omitted from generated sequences, but their identities stay taken. Nothing is ever reused,
+`[DEFERRED]` in a pre-import sequence retires an item without doing it. Generated sequences list
+deferred items under `## Parked` and omit cancelled ones; either way their identities stay taken. Nothing is ever reused,
 including the identity of a reservation whose operation crashed.
 
 Allocation does not read this file. The runtime reserves the next `SEQ` under the work-root lock,
