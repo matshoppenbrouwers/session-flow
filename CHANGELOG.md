@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.3.0 (2026-12-03)
+
+### Changes
+
+- The generated sequence ends with a `## Parked` section that lists deferred items with their
+  `[DEFERRED]` marker and notes. Before, `render` dropped them, so parked work was visible only
+  through `show` or a separate backlog file. Done and cancelled items still leave the view, and
+  the section appears only when a deferred item exists. Import and its round-trip check are
+  unchanged, because the parser already reads `[DEFERRED]` lines.
+
 ## 3.2.0 (2026-10-24)
 
 ### Changes
