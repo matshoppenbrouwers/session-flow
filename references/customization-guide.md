@@ -47,6 +47,8 @@ A path may leave the repo, for example `"work": "../work"`, resolved relative to
 
 The shared root keeps one `namespace.json`, and each participating repository is one entry in its `repositories` list — `{"name": ..., "path": ...}`, the path relative to the work root. Every mutation validates those bindings, so a binding that no longer resolves to a directory fails with `invalid-identity` rather than writing. Never give a second repository its own namespace inside a shared root: identity is allocated per root, and a second namespace splits the sequence in two.
 
+When the shared root is cloned in more than one place, or cloud sessions capture into it in parallel, bind the namespace to an identity registry so that no two clones allocate the same `SEQ-NNN`: `bind-namespace` with `{"allocation": {"remote": "origin"}}`. The binding belongs to the root, so every repository that shares the root inherits it. See [runtime-integration.md](runtime-integration.md), Identity allocation across clones.
+
 `/session-init` asks once whether the work root is tracked in the repository or lives in its own private repository, and acts on the answer. That decision belongs to the root, not to each repository that binds to it — a repository joining a shared root inherits it. See [work-item-contract.md](work-item-contract.md) for the record format and [runtime-integration.md](runtime-integration.md) for how a skill reaches the runtime.
 
 ### Conventions and lessons format

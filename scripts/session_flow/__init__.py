@@ -65,6 +65,10 @@ class InvalidRequestError(SessionFlowError):
     code = "invalid-request"
 
 
+class AllocationUnavailableError(SessionFlowError):
+    code = "allocation-unavailable"
+
+
 ERROR_CODES = {
     UnsupportedFormatError.code: "envelope missing, duplicated, malformed, or of an unknown format version",
     StaleRevisionError.code: "the expected record revision does not match the stored one",
@@ -75,5 +79,6 @@ ERROR_CODES = {
     NotImplementedCommandError.code: "the command family is reachable but its handler has not landed",
     UnsupportedRuntimeError.code: "the interpreter is older than the supported floor",
     InvalidRequestError.code: "the request itself is malformed: unknown option, unreadable input file",
+    AllocationUnavailableError.code: "the identity registry the namespace allocates through cannot be read or written",
     SessionFlowError.code: "unexpected failure; the diagnostic on stderr carries the traceback",
 }

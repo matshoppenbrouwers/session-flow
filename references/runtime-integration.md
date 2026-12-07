@@ -321,7 +321,8 @@ not commit. While another holder has the lock, the command is refused with `root
 
 The locked commands accept `coordinator` (the name recorded as the lock owner) and `takeover` (an
 object with a `reason`, to take over a lock whose owner process is gone). This holds for `capture`,
-`revise` and `accept` as for the others. `bind-namespace` accepts `coordinator` only. Commands that
+`revise` and `accept` as for the others. `bind-namespace` accepts `coordinator`, a `repository`
+binding and an `allocation` binding, and no `takeover`. Commands that
 check payload keys (`capture`, `revise`, `accept`, `transition`, `claim`, `record-result`) do so
 before the lock is taken, so an unknown key is refused without touching the lock.
 
@@ -369,6 +370,84 @@ A command whose handler has not landed in this build is still reachable and answ
 `not-implemented` naming its handler. `doctor`'s `commands` map reports each family's handler and
 whether it is available, so a consumer can check before invoking rather than after failing.
 
+## Identity allocation across clones
+
+The work-root lock and `.state/tombstones` are local to one clone. They stop two sessions that share
+one checkout from taking the same `SEQ`, and they say nothing about another clone of the repository.
+Two things cover other clones.
+
+**Identities on other refs are taken.** A reservation reads the item directories under the work
+root on every local and remote-tracking ref of the repository, with no network access, and
+allocates above the highest. An item captured on a branch this clone has fetched is therefore never
+allocated again, merged or not. A branch that was never pushed, or never fetched here, is invisible,
+so this alone does not make identities unique.
+
+**A registry makes them unique.** A namespace can bind one ref on one remote as its identity
+registry:
+
+```json
+{"allocation": {"remote": "origin", "ref": "refs/heads/session-flow/ids", "floor": 0}}
+```
+
+```bash
+python3 -B "$ENTRYPOINT" --project-root "$PROJECT_ROOT" bind-namespace --input "$ALLOCATION_FILE"
+```
+
+`remote` defaults to `origin` and `ref` to `refs/heads/session-flow/ids`. The ref must be a full
+name outside `refs/tags`, `refs/remotes` and `refs/pull`, and every clone must be allowed to push it,
+so choose a name the host accepts from every session that captures work. `floor` is optional and is
+not stored: it is the highest identity number already in use anywhere, for identities this clone
+cannot see, such as items on unpushed branches of another machine. `bind-namespace` creates the
+registry when it is absent, raises it to the higher of `floor` and the highest identity this clone
+sees, and only then writes `allocation` (`remote` and `ref`) into `namespace.json` and commits it.
+A remote that refuses the ref leaves the namespace unbound. Running it again with a higher `floor`
+raises the registry and never lowers it. Binding a different ref carries the highest identity of the
+old registry to the new one. `{"allocation": "local"}` records `"allocation": "local"` and leaves the
+ref on the remote. A stored binding that is malformed stops every mutation with `invalid-identity`
+until `bind-namespace` replaces it.
+
+The registry ref holds one file, `ids.json`, with the namespace UUID and the highest identity number
+handed out. A reservation in a bound namespace:
+
+1. reads the ref from the remote;
+2. writes a commit on top of it that records the next number, above both the registered highest and
+   the highest identity this clone sees;
+3. pushes that commit without force and without running the `pre-push` hook.
+
+The remote accepts the push only when the commit extends the tip the reservation read. When another
+clone pushed first, the reservation reads again and retries, up to six times. An operation that
+creates several records takes all of their identities in one commit, after its changes to stored
+records have been checked, so it gets every identity or none. Each reservation is one commit whose
+message names the operation, so `git log` on the ref is the allocation history. The
+commit is built in the object store: the index, the working tree, the checked-out branch and
+`FETCH_HEAD` are not touched. The result of the `transition` lists each registered identity under
+`allocation`, with the remote, the ref, the registry commit and the number of attempts.
+
+**Without the registry, nothing is reserved.** The command fails with `allocation-unavailable`
+before any local write when the remote does not answer, when this clone has no remote of that name,
+when the remote refuses the push, when the remote pushes to another URL than it fetches from, and
+when the registry ref is missing from the remote. No identity is taken, no record is written and the
+lock is released. The message carries the remote's own reason. Run the command again when access is
+back. A missing ref is never recreated by a reservation, because its highest identity went with it:
+run `bind-namespace` with the `allocation` payload again, with a `floor`, to restate it. There is no offline
+override, because an identity minted from local knowledge could be one that another clone holds, and
+the collision would surface only when both branches merge. A ref that holds another namespace's
+registry, or something that is not a registry, is refused with `invalid-identity`.
+
+The binding lives in `namespace.json`. A checkout whose `namespace.json` says nothing about
+allocation follows the binding on a remote's default branch (`refs/remotes/<remote>/HEAD`), so a
+branch cut before the binding was merged still reserves through the registry. A checkout that
+records `"allocation": "local"` allocates locally whatever the default branch says. A clone with no
+default-branch ref, or one fetched before the binding was merged, does not see the binding until it
+fetches. A runtime older than 3.4.0 ignores the binding and allocates locally, so update every
+installation before relying on it. `capture --seq` with an explicit identity writes that identity
+and does not consult the registry. The runtime has no command that renumbers an item.
+
+`doctor` reports the mode under `storage.allocation`: `{"mode": "local"}`, or `mode: "registry"` with
+`remote`, `ref` and `last_known_highest`, the registry state this clone last read or wrote. It
+reaches no remote. In local mode beside a configured remote it adds a limitation saying that two
+clones can allocate the same `SEQ`.
+
 ## Named errors
 
 | Code | Meaning |
@@ -382,6 +461,7 @@ whether it is available, so a consumer can check before invoking rather than aft
 | `not-implemented` | The command family is reachable but its handler has not landed. |
 | `unsupported-runtime` | The interpreter is older than the supported floor. |
 | `invalid-request` | The request itself is malformed: an argument error (exit code 2), an unreadable input file, or an edit to a field only another command writes. |
+| `allocation-unavailable` | The identity registry the namespace allocates through cannot be read or written. No identity was taken. |
 | `internal` | Unexpected failure; the diagnostic on stderr carries the traceback. |
 
 Every rejection happens before any file is written. A failed commit is not a rejection: it is a
