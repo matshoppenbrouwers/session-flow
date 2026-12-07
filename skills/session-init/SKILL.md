@@ -257,6 +257,14 @@ python3 -B "$ENTRYPOINT" --project-root "$PROJECT_ROOT" bind-namespace --input "
 
 Only `repositories` gains an entry; the shared root keeps its `format` and `namespace`. Binding the same name and path twice changes nothing, and a name already bound to another path fails with `invalid-identity` rather than overwriting it.
 
+When the work root is tracked in a repository that has a remote, ask whether work is captured from more than one clone or from parallel cloud sessions. If it is, bind the namespace to an identity registry so that no two clones allocate the same `SEQ-NNN`:
+
+```json
+{"allocation": {"remote": "origin", "ref": "refs/heads/session-flow/ids"}}
+```
+
+The same `bind-namespace --input` call creates the registry ref on the remote and then records the binding, and it fails with `allocation-unavailable`, changing nothing, when the remote refuses the ref. This pushes a ref to the remote, so do it only when the user says yes, and use a ref name every capturing session is allowed to push. Every later capture then needs the remote. Leave it out for a project worked on from one clone. `references/runtime-integration.md` (Identity allocation across clones) has the contract.
+
 Create no `SEQUENCE.md` here. The sequence is generated from the work root, in Step 5c.
 
 ### Step 5b: Wire the Sequence into CLAUDE.md and AGENTS.md

@@ -198,7 +198,9 @@ The **sequence** at `_devdocs/SEQUENCE.md` is the backlog you read: one line per
 
 **The sequence is generated output, not a file you edit.** Change its underlying work item through the plugin. Editing the sequence does not update stored records, and a later render replaces those edits. `/session-repair` reports a hand-edited sequence as drift before applying repairs. The line grammar is in [references/sequence-grammar.md](references/sequence-grammar.md).
 
-Import still reads `[DEFERRED]` in a pre-import sequence. Generated sequences list deferred items under Parked and omit cancelled ones; read a cancelled item's lifecycle with `show`. No `SEQ-NNN` is ever reused: the runtime reserves new identities under the work-root lock, against both stored items and the tombstone index.
+Import still reads `[DEFERRED]` in a pre-import sequence. Generated sequences list deferred items under Parked and omit cancelled ones; read a cancelled item's lifecycle with `show`. No `SEQ-NNN` is ever reused: the runtime reserves new identities under the work-root lock, against stored items, the tombstone index and the items on every other fetched branch.
+
+That lock covers one clone. When several clones or cloud sessions capture work in parallel, bind the namespace to an identity registry: one ref on the shared remote through which every reservation is pushed, so no two clones get the same `SEQ-NNN`. A reservation then needs the remote and fails with `allocation-unavailable` when it cannot be reached. Without a registry, two clones that have not fetched each other's branches can allocate the same identity, and `doctor` says so. See [Runtime Integration](references/runtime-integration.md), Identity allocation across clones.
 
 `[auto]` marks an entry captured on your behalf by `/session-gatekeeper`. You can ask the plugin to retire it. Capture alone does not authorize implementation. `/session-groom` reports these items separately, `/session-next` prefers a ready manual entry of the same priority, and `/session-status` counts them.
 
@@ -344,7 +346,7 @@ Lifecycle-dependent companion commands check the runtime's protocol version and 
 
 The generated sequence can carry a ` ⇄ <url>` provenance annotation linking an item to its external counterpart. Integration writes provenance to the underlying record, then regenerates the view. A locally captured thought has no external link until it is mirrored.
 
-For new work, `/session-add-task` uses the runtime's new-record transition to allocate an identity under the work-root lock. The lower-level `capture` command requires an explicit identity; it is not the allocator. Companion integrations must use the supported record protocol and must not scan the generated sequence for the next free number.
+For new work, `/session-add-task` uses the runtime's new-record transition to allocate an identity under the work-root lock, and through the identity registry when the namespace is bound to one. The lower-level `capture` command requires an explicit identity; it is not the allocator and does not consult the registry. Companion integrations must use the supported record protocol and must not scan the generated sequence for the next free number.
 
 ### claude-mem - cross-session recall
 

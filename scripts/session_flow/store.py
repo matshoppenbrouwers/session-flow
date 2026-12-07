@@ -6,6 +6,9 @@ written to `.state/operations/<id>.json` before the canonical records are
 replaced, so an interrupted run leaves a reconcilable operation rather than a
 half-known root. The journal is a recovery record, not a history store: Git owns
 history, and an applied operation ends in a commit of the work root.
+
+The lock and the reservation index are local to one clone. Identities are kept
+unique across clones by `allocation`, through the registry a namespace binds.
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ from session_flow import (
     StaleRevisionError,
     UnsupportedFormatError,
 )
-from session_flow import records
+from session_flow import allocation, records
 
 STATE_DIRECTORY = ".state"
 LOCK_DIRECTORY = "lock"
@@ -54,6 +57,7 @@ RESULT_FIELD = "result"
 RESULT_COMMAND = "record-result"
 TRANSITION_COMMAND = "transition"
 DEPENDS_FIELD = "depends_on"
+ALLOCATION_FIELD = "allocation"
 ALLOWED_PATHS_FIELD = "allowed_paths"
 TAKEOVER_FIELD = "takeover_claim"
 TAKEOVER_RECORD_FIELD = "takeover"
@@ -210,7 +214,8 @@ def record_path(work_root: Path, seq: str, task=None) -> Path:
     return candidate
 
 
-def read_namespace(work_root: Path) -> dict:
+def read_namespace(work_root: Path, replacing_allocation=False) -> dict:
+    """Read namespace.json. `replacing_allocation` drops the stored setting unread, for the command that rewrites it."""
     path = namespace_path(work_root)
     if not path.is_file():
         raise InvalidIdentityError(
@@ -231,11 +236,30 @@ def read_namespace(work_root: Path) -> dict:
             f"{RECORD_FORMAT_VERSION}; upgrade session-flow instead of editing the root",
             format=version,
         )
-    return {
+    namespace = {
         "format": version,
         "namespace": records.parse_namespace(document.get("namespace")),
         "repositories": records.parse_repositories(document.get("repositories", [])),
     }
+    if replacing_allocation:
+        return namespace
+    setting = allocation.parse_setting(document.get(ALLOCATION_FIELD))
+    return namespace if setting is None else dict(namespace, **{ALLOCATION_FIELD: setting})
+
+
+def allocation_binding(work_root: Path, namespace: dict):
+    """The registry this namespace allocates through, or None for local allocation.
+
+    The checkout's own setting decides when it has one, "local" included. A checkout
+    that says nothing follows the binding on a remote's default branch, so a branch
+    cut before the binding was recorded still reserves through the registry.
+    """
+    setting = namespace.get(ALLOCATION_FIELD)
+    if setting == allocation.LOCAL:
+        return None
+    if setting is not None:
+        return setting
+    return allocation.binding_on_default_branch(work_root, namespace["namespace"], NAMESPACE_FILE)
 
 
 def validate_bindings(work_root: Path, bindings: list) -> list:
@@ -423,7 +447,8 @@ def retained_ids(work_root: Path) -> set:
 
 
 def taken_ids(work_root: Path) -> set:
-    taken = retained_ids(work_root)
+    """Every identity this clone can see: stored items, the tombstone index, and items on other refs."""
+    taken = retained_ids(work_root) | allocation.ids_on_refs(work_root)
     for entry in read_tombstones(work_root)["entries"]:
         taken.update(entry_ids(entry))
     return taken
@@ -434,20 +459,52 @@ def item_number(value: str):
     return int(match.group(1)) if match else None
 
 
-def next_item_id(work_root: Path) -> str:
+def highest_taken(work_root: Path) -> int:
     numbers = [number for number in map(item_number, taken_ids(work_root)) if number is not None]
-    return "SEQ-%03d" % ((max(numbers) if numbers else 0) + 1)
+    return max(numbers) if numbers else 0
 
 
-def reserve_item_id(work_root: Path, operation_id: str) -> str:
-    """Take the next identity durably. A crashed reservation stays taken."""
+def next_item_id(work_root: Path) -> str:
+    """The next identity as this clone alone sees it. A bound registry may hand out a higher one."""
+    return allocation.item_id(highest_taken(work_root) + 1)
+
+
+def reserve_item_ids(work_root: Path, operation_id: str, namespace=None, count=1) -> list:
+    """Take the next `count` identities durably. A crashed reservation stays taken.
+
+    A namespace bound to a registry takes them there first and in one push, so two clones
+    cannot hold the same one and an operation gets all of its identities or none. The
+    reservation raises before any local write when the registry cannot be used.
+    """
+    if count < 1:
+        return []
     document = read_tombstones(work_root)
-    item_id = next_item_id(work_root)
-    document["entries"].append(
-        {"seq": item_id, "state": "reserved", "operation": operation_id, "at": now_stamp()}
-    )
+    entry = {"state": "reserved", "operation": operation_id}
+    binding = allocation_binding(work_root, namespace) if namespace else None
+    highest = highest_taken(work_root) + count
+    if binding is not None:
+        registered = allocation.reserve(
+            work_root, namespace["namespace"], binding, highest - count, operation_id, count
+        )
+        highest = registered["highest"]
+        entry["registry"] = {key: registered[key] for key in ("remote", "ref", "commit", "attempts")}
+    reserved = [allocation.item_id(number) for number in range(highest - count + 1, highest + 1)]
+    stamp = now_stamp()
+    document["entries"].extend(dict(entry, seq=item_id, at=stamp) for item_id in reserved)
     write_json(tombstones_path(work_root), document)
-    return item_id
+    return reserved
+
+
+def reserve_item_id(work_root: Path, operation_id: str, namespace=None) -> str:
+    return reserve_item_ids(work_root, operation_id, namespace)[0]
+
+
+def registry_reservation(work_root: Path, item_id: str):
+    """Where a reserved identity was registered, or None for one allocated locally."""
+    for entry in reversed(read_tombstones(work_root)["entries"]):
+        if isinstance(entry, dict) and entry.get("seq") == item_id:
+            return entry.get("registry")
+    return None
 
 
 def parse_operation_id(value) -> str:
@@ -765,11 +822,15 @@ def plan_existing_record(work_root: Path, namespace: dict, change: dict, authori
     return dict(planned, not_closed=not_closed) if not_closed else planned
 
 
-def plan_new_record(work_root: Path, namespace: dict, change: dict, operation_id: str) -> dict:
+def new_record_scope(change: dict) -> str:
     scope = change.get("scope")
     if not isinstance(scope, str) or not scope.strip():
         raise InvalidRequestError("a new record needs non-empty `scope` text to bind acceptance to")
-    seq = reserve_item_id(work_root, operation_id)
+    return scope
+
+
+def plan_new_record(work_root: Path, namespace: dict, change: dict, seq: str) -> dict:
+    scope = new_record_scope(change)
     task = change.get("task")
     path = record_path(work_root, seq, task)
     metadata = records.new_record_metadata(patch_metadata({}, change.get("metadata")))
@@ -801,26 +862,35 @@ def plan_new_record(work_root: Path, namespace: dict, change: dict, operation_id
     }
 
 
-def plan_change(work_root: Path, namespace: dict, change, operation_id: str, authority: dict) -> dict:
-    if not isinstance(change, dict):
-        raise InvalidRequestError("each entry of `changes` must be an object")
-    if change.get("new"):
-        return plan_new_record(work_root, namespace, change, operation_id)
-    return plan_existing_record(work_root, namespace, change, authority)
-
-
 def plan_changes(work_root: Path, namespace: dict, changes, operation_id: str, authority: dict) -> list:
+    """Plan every change, reserving the identities of all new records in one step.
+
+    Changes to stored records are checked first, so a refused one costs no identity.
+    """
     if not isinstance(changes, list) or not changes:
         raise InvalidRequestError(
             "`changes` must be a non-empty list; an operation that changes nothing is not a transition"
         )
-    plan = [plan_change(work_root, namespace, change, operation_id, authority) for change in changes]
-    addressed = [str(entry["path"]) for entry in plan]
+    if not all(isinstance(change, dict) for change in changes):
+        raise InvalidRequestError("each entry of `changes` must be an object")
+    fresh = [change for change in changes if change.get("new")]
+    for change in fresh:
+        new_record_scope(change)
+    stored = {
+        index: plan_existing_record(work_root, namespace, change, authority)
+        for index, change in enumerate(changes)
+        if not change.get("new")
+    }
+    addressed = [str(entry["path"]) for entry in stored.values()]
     if len(set(addressed)) != len(addressed):
         raise InvalidRequestError(
             "two changes address the same record; combine them into one change before applying"
         )
-    return plan
+    reserved = iter(reserve_item_ids(work_root, operation_id, namespace, len(fresh)))
+    return [
+        stored[index] if index in stored else plan_new_record(work_root, namespace, change, next(reserved))
+        for index, change in enumerate(changes)
+    ]
 
 
 def journal_entry(entry: dict) -> dict:
@@ -885,6 +955,16 @@ def operation_result(operation_id: str, namespace: dict, plan: list) -> dict:
         ],
     }
     return with_not_closed(result, plan)
+
+
+def with_registrations(work_root: Path, result: dict) -> dict:
+    """The result naming the registry commit behind each identity it reserved there."""
+    registered = [
+        dict(registration, seq=seq)
+        for seq, registration in ((seq, registry_reservation(work_root, seq)) for seq in result["reserved"])
+        if registration
+    ]
+    return dict(result, **{ALLOCATION_FIELD: registered}) if registered else result
 
 
 def mark_operation_applied(work_root: Path, document: dict, result: dict) -> dict:
@@ -1073,7 +1153,7 @@ def commit_operation(request, work_root: Path, namespace: dict, command: str, do
     """Replace the records, mark the operation applied, refresh the views, commit the root."""
     operation_id = document["operation"]
     apply_planned_changes(plan)
-    result = operation_result(operation_id, namespace, plan)
+    result = with_registrations(work_root, operation_result(operation_id, namespace, plan))
     mark_operation_applied(work_root, document, result)
     result["views"] = regenerate_views(request, touched_items(plan))
     expected = {**change_digests(plan), **written_views(result["views"])}
@@ -2176,8 +2256,50 @@ def write_namespace(work_root: Path, document: dict) -> dict:
     return {str(namespace_path(work_root)): records.digest(text)}
 
 
+def stored_allocation(work_root: Path, created: bool):
+    """The allocation setting on disk before a bind, or None when it is absent or unreadable."""
+    if created:
+        return None
+    try:
+        return read_namespace(work_root).get(ALLOCATION_FIELD)
+    except InvalidIdentityError:
+        return None
+
+
+def bound_allocation(work_root: Path, document: dict, payload: dict, stored):
+    """Apply a requested allocation binding to the namespace document.
+
+    Binding a registry creates it on the remote when it is absent and raises it to the
+    highest identity this clone can see, or to the requested floor when that is higher.
+    A namespace that moves from one registry to another carries the old highest across.
+    The push happens before namespace.json is written, so a remote that refuses the
+    ref leaves the namespace as it was. Returns the registry state, or None.
+    """
+    if ALLOCATION_FIELD not in payload:
+        return None
+    binding, floor = allocation.parse_request(payload[ALLOCATION_FIELD])
+    if binding is None:
+        document[ALLOCATION_FIELD] = allocation.LOCAL
+        return {"mode": allocation.LOCAL}
+    namespace = document["namespace"]
+    previous = allocation_binding(work_root, {"namespace": namespace, ALLOCATION_FIELD: stored})
+    if previous not in (None, binding):
+        carried = allocation.known_highest(work_root, previous, namespace)
+        if carried is None and not floor:
+            raise InvalidRequestError(
+                f"this namespace allocates through {previous['ref']} on {previous['remote']}, which "
+                "cannot be read, so its highest identity cannot be carried to the new registry; "
+                "pass `allocation.floor` with the highest identity in use",
+                previous=previous,
+            )
+        floor = max(floor, carried or 0)
+    registered = allocation.register(work_root, namespace, binding, max(floor, highest_taken(work_root)))
+    document[ALLOCATION_FIELD] = binding
+    return registered
+
+
 def bind_namespace(request: dict) -> dict:
-    """Create the work root's namespace.json, or bind one more repository into it.
+    """Create the work root's namespace.json, bind one more repository into it, or bind its registry.
 
     The namespace UUID is allocated once and never rewritten: a second one orphans
     every record already under the root.
@@ -2186,7 +2308,7 @@ def bind_namespace(request: dict) -> dict:
     if not isinstance(payload, dict):
         raise InvalidRequestError(
             "the bind-namespace payload must be a JSON object carrying an optional `repository` "
-            "binding and `coordinator`; omit --input to create the namespace alone"
+            "binding, `allocation` and `coordinator`; omit --input to create the namespace alone"
         )
     binding = parse_binding(payload)
     work_root = Path(request["work_root"])
@@ -2202,17 +2324,23 @@ def bind_namespace(request: dict) -> dict:
         document = (
             {"format": RECORD_FORMAT_VERSION, "namespace": str(uuid.uuid4()), "repositories": []}
             if created
-            else read_namespace(work_root)
+            else read_namespace(work_root, replacing_allocation=ALLOCATION_FIELD in payload)
         )
         repositories = validate_bindings(work_root, bound_repositories(document["repositories"], binding))
-        changed = created or repositories != document["repositories"]
+        stored = stored_allocation(work_root, created)
+        registry = bound_allocation(work_root, document, payload, stored)
+        changed = (
+            created
+            or repositories != document["repositories"]
+            or (registry is not None and stored != document.get(ALLOCATION_FIELD))
+        )
         document["repositories"] = repositories
         written = ignore_local_state(work_root)
         if changed:
             written.update(write_namespace(work_root, document))
         changed = bool(written)
         return dict(
-            document,
+            document if registry is None else dict(document, registry=registry),
             created=created,
             changed=changed,
             path=str(namespace_path(work_root)),
@@ -2237,6 +2365,28 @@ def namespace_report(work_root: Path) -> dict:
                 "/session-init for a new project, or restore the original namespace beside existing records"
             ],
         }
+
+
+def allocation_report(work_root: Path) -> dict:
+    """How this work root allocates identities, and what that leaves uncovered."""
+    try:
+        namespace = read_namespace(work_root)
+    except SessionFlowError:
+        return {ALLOCATION_FIELD: None}
+    binding = allocation_binding(work_root, namespace)
+    if binding is not None:
+        known = allocation.last_known(work_root, binding, namespace["namespace"])
+        return {ALLOCATION_FIELD: dict(binding, mode=allocation.REGISTRY, last_known_highest=known)}
+    report = {ALLOCATION_FIELD: {"mode": allocation.LOCAL}}
+    versioned = unversioned_reason(work_root, git_toplevel(work_root)) is None
+    if versioned and git_value(work_root, ["remote"]):
+        report["limitations"] = [
+            "identities are allocated from this clone alone: a second clone or a parallel session "
+            "can allocate the same SEQ until both have fetched each other's branches. Bind the "
+            "namespace to a shared registry with `bind-namespace` and an `allocation` payload "
+            "to make them unique."
+        ]
+    return report
 
 
 def journal_report(work_root: Path) -> dict:
@@ -2379,7 +2529,13 @@ def work_root_report(request: dict) -> dict:
         "commit_readiness": commit_readiness(work_root),
     }
     limitations = []
-    for section in (namespace_report(work_root), journal_report(work_root), versioning_report(work_root)):
+    sections = (
+        namespace_report(work_root),
+        journal_report(work_root),
+        versioning_report(work_root),
+        allocation_report(work_root),
+    )
+    for section in sections:
         limitations.extend(section.pop("limitations", []))
         report.update(section)
     report["limitations"] = limitations

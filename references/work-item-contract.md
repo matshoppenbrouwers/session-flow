@@ -20,7 +20,7 @@ case for identity `SEQ-NNN`.
 | `seq-042/spec.md` | Desired behaviour and design | Only when a separate specification is useful |
 | `seq-042/plan.md` | Approach and order | Only when a separate plan is useful |
 | `seq-042/tasks/A1.md` | One session-sized execution unit, identity `SEQ-042/A1` | Only when work spans tasks or sessions |
-| `namespace.json` | Namespace UUID, format version, repository bindings, at the root | Always — it is created with the work root |
+| `namespace.json` | Namespace UUID, format version, repository bindings and the optional identity-registry binding (`allocation`), at the root | Always — it is created with the work root |
 
 There is **no `item.md` requirement**. For small clear work `intent.md` is the whole record: it
 carries intent, the short approach, progress, and the verification result. As work grows, that file

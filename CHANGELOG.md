@@ -1,5 +1,35 @@
 # Changelog
 
+## 3.4.0 (2026-12-07)
+
+### Changes
+
+- A namespace can bind an identity registry, so that two clones or parallel sessions that have not
+  seen each other's commits get different `SEQ-NNN` identities. `bind-namespace` with
+  `{"allocation": {"remote": "origin", "ref": "refs/heads/session-flow/ids"}}` creates one ref on
+  the remote and records the binding in `namespace.json`. Each reservation then appends a commit to
+  that ref and pushes it without force, so the remote accepts one of two competing reservations and
+  the other reads again and retries. An optional `floor` starts the registry above identities the
+  binding clone cannot see. The registry is opt-in because a reservation pushes to the remote. A
+  branch cut before the binding was merged follows the binding on the remote's default branch.
+- A `transition` that creates several records reserves all of their identities in one step, after
+  its changes to stored records have been checked. A refused change in the same operation no longer
+  costs an identity.
+- A reservation in a bound namespace fails with the new error `allocation-unavailable` when the
+  remote does not answer, refuses the push, pushes to another URL than it fetches from, or no longer
+  holds the registry ref. No identity is taken and nothing is written. There is no offline override.
+- Every reservation, bound or not, also counts the item directories on all local and
+  remote-tracking refs as taken, without network access. An item on a fetched branch is no longer
+  allocated a second time before it merges.
+- `doctor` reports `storage.allocation`, and names local allocation beside a configured remote as
+  a limitation. A `transition` that reserves through a registry lists the registry commit under
+  `allocation` in its result.
+
+Before this release the allocator read only the checked-out records and the local tombstone index,
+so parallel sessions allocated the same identity. A runtime older than 3.4.0 ignores the binding:
+update every installation before relying on the registry. Identities that already collide are not
+changed, and the runtime has no renumber command.
+
 ## 3.3.0 (2026-12-03)
 
 ### Changes

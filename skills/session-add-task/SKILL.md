@@ -12,7 +12,7 @@ Open with one sentence saying what you are about to do and what it will produce.
 ## Non-Negotiables
 
 1. **Capture grants no implementation permission.** A captured item is not executable, and neither a linked breakdown nor a written `Files` field makes it so. `select` refuses a `captured` item by name; only an acceptance naming the current scope fingerprint makes it eligible. Never implement what you have just captured because you also happen to know how.
-2. **The runtime allocates identity.** Never pick a `SEQ-NNN` yourself and never scan the sequence for the next free number. `transition` reserves the identity under the root lock against retained homes and tombstones, so a retired id stays taken and two concurrent captures cannot collide.
+2. **The runtime allocates identity.** Never pick a `SEQ-NNN` yourself and never scan the sequence for the next free number. `transition` reserves the identity under the root lock against retained homes, tombstones and the items on every other fetched branch, so a retired id stays taken and two captures in one clone cannot collide. A namespace bound to an identity registry also reserves through the shared remote, which keeps identities unique across clones and parallel sessions. If `transition` then fails with `allocation-unavailable`, nothing was captured: report the remote's reason and stop. Never work around it by choosing an id or by writing the record by hand.
 3. **The originator's words are preserved verbatim, separately from your reading of them.** `original_request` holds what was actually asked, unedited; the interpretation goes in the body under its own heading. A later session must be able to see that you misread the request.
 4. **Every capture carries provenance.** Who asked, when, whether a skill enqueued it, and — when the work came from somewhere addressable — the source URL and the capture id that deduplicate it.
 5. **The sequence is generated output.** Never append to it, never edit it, never read it as the authority for what exists. `render` writes it from the work root, and a line typed there is lost at the next render.
@@ -122,7 +122,7 @@ For the required and optional fields of any other payload, run `python3 -B "$ENT
 1. Resolve the runtime and the paths; run `doctor`.
 2. **If the item has a source URL, check it before capturing.** Grep the work root's `intent.md` files for the URL and the capture id — `grep -rl "<url>" "$WORK_ROOT"` — not only the generated sequence, because records are the authority. On a hit, stop: report the existing item's `SEQ-NNN` and capture nothing. This is the same exclusion session-scribe's `/scribe-pull` runs in the other direction, and the two checks together make the key symmetric between writers.
 3. Pick the mode (A/B/C) and write the payload to a file.
-4. Run `transition`. Read `result.reserved` for the allocated identity and `result.records[0].path` for the record.
+4. Run `transition`. Read `result.reserved` for the allocated identity and `result.records[0].path` for the record. On `allocation-unavailable`, stop and report it: no identity was taken.
 5. For Mode B, hand the allocated identity to `/session-task-planning`.
 6. Report: the allocated `SEQ-NNN`, the record path, the item's state (`captured`), and that acceptance is a separate decision the item does not yet have.
 

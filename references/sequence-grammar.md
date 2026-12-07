@@ -118,9 +118,16 @@ deferred items under `## Parked` and omit cancelled ones; either way their ident
 including the identity of a reservation whose operation crashed.
 
 Allocation does not read this file. The runtime reserves the next `SEQ` under the work-root lock,
-against both the retained item directories and the `.state/tombstones` index, and writes the
-reservation durably before the record exists. Scanning the sequence view for the highest identity is
-not how an id is minted and would miss a reservation that has not rendered yet.
+against the retained item directories, the `.state/tombstones` index and the item directories on
+every other ref of the repository, and writes the reservation durably before the record exists.
+Scanning the sequence view for the highest identity is not how an id is minted and would miss a
+reservation that has not rendered yet.
+
+The lock and the index belong to one clone. A namespace bound to an identity registry also takes
+each identity through one ref on a shared remote, so two clones that have not seen each other's
+commits cannot hold the same one, and a reservation fails with `allocation-unavailable` when that
+remote cannot be reached ([runtime-integration.md](runtime-integration.md), Identity allocation
+across clones).
 
 ## Coordination: one root, one coordinator
 
