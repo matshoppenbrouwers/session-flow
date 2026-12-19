@@ -116,7 +116,7 @@ values and revisions; the agent owns the prose and invokes the helper.
 | `parent` | string | The `SEQ-NNN` this task belongs to. Task records only. |
 | `depends_on` | list | Prerequisite identities, each `SEQ-NNN` or `SEQ-NNN/TASK`. Enforced when the record is claimed. |
 | `allowed_paths` | list | The write scope the record declares. What the runtime compares is the copy the claim carries. |
-| `claim` | object | The live assignment: `actor`, `coordinator`, `host`, `claimed_at`, and the claim's own `allowed_paths`. One per record. Written only by `claim`. |
+| `claim` | object | The live assignment: `actor`, `coordinator`, `host`, `claimed_at`, and the claim's own `allowed_paths`. One per record. Written only by `claim`, and dropped by a move to `deferred` or `cancelled`. |
 | `result` | object | The claimed work's outcome, written only by `record-result`. Recording it ends the claim's hold on its paths. |
 
 **Field ownership.** `claim`, `result` and `corrections` are written only by their own commands: `claim`, `record-result`, and the `correction` key, which appends. In a `revise` metadata edit or a `transition` change to an existing record, a value that differs from the stored one is refused as `invalid-request`, naming the command to use. `evidence` is append-only there: stored entries come first, unchanged and in order, and removing, editing, reordering or nulling one is refused. `format`, `namespace`, `seq` and `task` refuse a change as `invalid-identity`, and `revision`, `acceptance` and `scope_checks` refuse it as `invalid-request`. A value equal to the stored one is a no-op. `evidence: null` is refused as `invalid-request`, and an entry appended through `revise` or `transition` may not carry `source: "record-result"`, which only `record-result` writes. A new record from `capture`, or from a `transition` with `new: true`, is always `captured` whatever the payload says, and drops `claim`, `result`, `evidence`, `corrections`, `acceptance`, `scope_checks` and a delivery receipt.
@@ -151,7 +151,8 @@ prefix of the other. Four consequences follow, each of them deliberate:
 - A claim declaring no paths conflicts with nothing, in either direction. An empty list is an
   undeclared scope, not a claim over the whole tree.
 - A claim stops fencing its paths once its record reaches `done` or `cancelled`, or once a
-  `result` is recorded on it — whichever comes first.
+  `result` is recorded on it — whichever comes first. A move to `deferred` or `cancelled` drops the
+  claim altogether.
 - Comparison is by normalized path: `./src/a`, `src/a/` and `src/a/**` are the same entry, `src/a/b.py`
   is inside `src/a`, and `src/ab` is not. A `path:lines` entry compares as its own string, so it
   does not overlap the plain file — narrow to line ranges only when nobody else claims the file.
@@ -180,26 +181,36 @@ which raise the transition table's own error rather than the store's.
 | `captured` | `accepted` | An acceptance record: fingerprint plus authority provenance |
 | `captured` | `deferred`, `cancelled` | A decision actor |
 | `accepted` | `active` | A claim naming the coordinator and the expected revision |
-| `accepted` | `blocked`, `deferred`, `cancelled` | A recorded reason |
+| `accepted` | `blocked` | A recorded reason |
+| `accepted` | `deferred`, `cancelled` | A recorded reason; an existing claim is released |
 | `active` | `blocked` | A recorded blocker |
 | `active` | `done` | Applicable evidence, a receipt for every required delivery, and no open task |
 | `active` | `deferred`, `cancelled` | A recorded reason; an existing claim is released |
 | `blocked` | `active` | The blocker resolved and a current claim |
-| `blocked` | `deferred`, `cancelled` | A recorded reason |
+| `blocked` | `deferred`, `cancelled` | A recorded reason; an existing claim is released |
 | `done` | `active` | A correction record naming the premature closure. Reopening keeps the same identity |
-| `deferred` | `accepted` | Re-acceptance against the current fingerprint. The old acceptance is not carried forward |
-| `deferred` | `captured`, `cancelled` | A recorded reason |
-| `cancelled` | `captured` | A correction record naming the premature cancellation. The identity is kept |
+| `deferred` | `accepted` | Re-acceptance against the current fingerprint by a decision actor. The old acceptance is not carried forward |
+| `deferred` | `captured`, `cancelled` | A recorded reason and a decision actor |
+| `cancelled` | `captured` | A correction record naming the premature cancellation, and a decision actor. The identity is kept |
 
 `cancelled` reopens only as `captured`, and only with that correction. An incident found after valid
 delivery becomes linked successor work under a new `SEQ`, not a reopening of the delivered one.
 
 Only the actor holding the record's claim moves it between lifecycle states. An unclaimed record
 cannot change lifecycle at all, and a change from an actor that is not the holder is
-`missing-authority`. Two changes are exempt: `captured → accepted`, which legitimately precedes a
-claim, and any edit that leaves lifecycle unchanged. The same claim guard runs on `transition`,
-`claim`, `record-result`, `revise`, and `accept`. The acting identity is the payload
-`actor`, falling back to `coordinator` and then `session-flow` when no actor is supplied.
+`missing-authority`. Three kinds of change are exempt: `captured → accepted`, which legitimately
+precedes a claim; any edit that leaves lifecycle unchanged; and the moves out of a state that takes
+no claim (`captured`, `deferred`, `cancelled`) that the table marks with a decision actor. An
+unclaimed record makes those moves when the payload names its `actor`, the decision actor; the
+`coordinator` fallback does not count as one, and the change is otherwise `missing-authority`. A
+record in one of those states that still carries a claim is moved only by that claim's holder. The
+same claim guard runs on `transition`, `claim`, `record-result`, `revise`, and `accept`. The acting
+identity is the payload `actor`, falling back to `coordinator` and then `session-flow` when no actor
+is supplied.
+
+A move to `deferred` or `cancelled` releases the record's claim: the runtime drops `claim` in the
+same write, so a retired record is held by no one and fences no paths. The work root's history and,
+for `transition`, the operation journal keep who held it.
 
 **Reaching `done` is gated on the record itself**, and the gate runs before any write, on the record as it would be written (new scope, delivery and evidence included), not on the stored one. For each
 `criteria` value only the latest evidence entry in list order counts. `metadata.evidence` is

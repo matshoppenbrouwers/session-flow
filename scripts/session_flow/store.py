@@ -632,6 +632,7 @@ def change_authority(payload: dict, command: str) -> dict:
     return {
         "command": command,
         "actor": acting_identity(payload),
+        "decision_actor": records.named_actor(payload),
         "correction": payload.get("correction"),
     }
 
@@ -650,8 +651,9 @@ def check_lifecycle_authority(
 
     Every planned existing-record mutation passes here, so the
     transition table in `records` governs `transition` as it already governs `revise`.
-    A patch that sets no `lifecycle` moves nothing, and `captured` to `accepted` is the
-    one state change that legitimately precedes a claim. `done` is judged on the stored
+    A patch that sets no `lifecycle` moves nothing, `captured` to `accepted` legitimately
+    precedes a claim, and an unclaimed record leaving a state that takes no claim needs a
+    named decision actor rather than a claim. `done` is judged on the stored
     record unless the caller passes the `judged` record its own change would produce.
     """
     if not isinstance(patch, dict) or "lifecycle" not in patch:
@@ -680,8 +682,10 @@ def record_correction(metadata: dict, correction) -> dict:
 
 
 def updated_record(current: dict, change: dict, patch, authority: dict) -> dict:
+    metadata = patch_metadata(current["metadata"], patch)
+    records.release_retired_claim(records.lifecycle_of(current), metadata)
     updated = {
-        "metadata": record_correction(patch_metadata(current["metadata"], patch), authority["correction"]),
+        "metadata": record_correction(metadata, authority["correction"]),
         "scope": change.get("scope", current["scope"]),
         "body": change.get("body", current["body"]),
     }

@@ -279,6 +279,8 @@ In a `revise` metadata edit and in a `transition` change to an existing record, 
 
 **A claim needs an open lifecycle and applicable acceptance.** `claim` is refused as `missing-authority` unless the record is `accepted`, `active` or `blocked`. `captured`, `deferred`, `cancelled` and `done` records are refused before any write, so a stored result on a closed task is never cleared. To claim a `captured` record, accept it first. To work on a closed one, reopen it with a correction. `claim` is also refused as `missing-authority` when the record's acceptance does not name its current scope fingerprint. Accept the record again, or record a same-meaning decision, first.
 
+**Retiring a record releases its claim.** A `transition`, `revise` or `accept` that moves a record to `deferred` or `cancelled` drops its `claim` in the same write, so `show` no longer reports a holder. Because `captured`, `deferred` and `cancelled` records cannot be claimed, an unclaimed record leaves them without one: `captured` to `deferred` or `cancelled`, `deferred` to `accepted`, `captured` or `cancelled`, and `cancelled` to `captured` (with its correction) succeed when the payload names `actor`, the decision actor. Without an `actor` they are refused as `missing-authority`; the `coordinator` fallback is not a decision actor. The lifecycle guard is listed pair by pair in the transition table of `work-item-contract.md`.
+
 On an **item**, `record-result` never changes the lifecycle, whatever the outcome. A result does
 not close an item: item completion stays with `/session-verify` and the completion gate.
 
