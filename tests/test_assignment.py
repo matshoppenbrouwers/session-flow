@@ -1,6 +1,8 @@
 """The structured `assignment` on task records: validation, history, ownership and doctor."""
 
 import json
+import subprocess
+import sys
 import unittest
 
 import test_store as fixtures
@@ -124,8 +126,15 @@ class AssignmentRecordTest(fixtures.StoreCase):
         self.assertNotIn("assignment_history", metadata)
 
     def test_schema_revise_describes_the_assignment(self):
-        completed, answer = self.run_cli("schema", None, "revise")
-        described = answer["result"]["assignment"]
+        # The name follows `schema` directly: argparse before Python 3.12 does not match an
+        # optional positional once an option has come between it and the command.
+        completed = subprocess.run(
+            [sys.executable, "-B", str(fixtures.ENTRYPOINT), "--project-root", str(self.project), "schema", "revise"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        described = json.loads(completed.stdout)["result"]["assignment"]
         self.assertEqual(list(assignment.REQUIRED_FIELDS), described["required"])
         self.assertIn("integrated_as", described["optional"])
         self.assertIn("assignment", described["example"]["metadata"])
