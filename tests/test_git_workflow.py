@@ -241,6 +241,7 @@ class GitWorkflowTest(fixtures.StoreCase):
                                        stderr=subprocess.PIPE, text=True)
             processes.append(process)
             self.addCleanup(lambda p=process: p.poll() is None and p.kill())
+            assert process.stdout is not None
             self.assertEqual("ready\n", process.stdout.readline())
         for process in processes:
             process.stdin.write("x")

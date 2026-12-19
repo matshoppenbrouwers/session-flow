@@ -67,6 +67,7 @@ class TextCase(unittest.TestCase):
         for pattern in patterns:
             found = re.compile(pattern, re.IGNORECASE).search(body, position)
             self.assertIsNotNone(found, "no text matching /%s/ in order %s" % (pattern, label))
+            assert found is not None
             position = found.end()
 
     def assert_window_holds(self, anchor: str, patterns: tuple, text: str, size: int = 900, label: str = "") -> None:
@@ -479,6 +480,7 @@ class A5ReviewTest(TextCase):
     def test_a5_the_reviewer_prompt_is_limited_to_correctness_or_accepted_requirements(self):
         found = re.search(r'subagent_type="code-reviewer"\s*\n\s*prompt:\s*"([^"]*)"', self.post())
         self.assertIsNotNone(found, "no code-reviewer prompt found")
+        assert found is not None
         prompt = found.group(1)
         self.assert_matches(r"correctness", prompt, "(reviewer prompt)")
         self.assert_matches(r"requirement", prompt, "(reviewer prompt)")
@@ -493,11 +495,13 @@ class A5ReviewTest(TextCase):
     def test_a5_the_verdict_counts_critical_and_warning_only(self):
         verdict = re.search(r"\*\*Verdict:\*\*[^\n]*", read(REVIEWER))
         self.assertIsNotNone(verdict)
+        assert verdict is not None
         self.assert_matches(r"critical", verdict.group(0), "(verdict)")
         self.assert_matches(r"warning", verdict.group(0), "(verdict)")
         self.assert_absent(r"\bnotes?\b", verdict.group(0), "(verdict)")
         summary = re.search(r"\| Severity \| Count \|.*?(?=\n\n)", read(REVIEWER), re.S)
         self.assertIsNotNone(summary)
+        assert summary is not None
         self.assertRegex(summary.group(0), r"Critical")
         self.assertRegex(summary.group(0), r"Warning")
         self.assertNotRegex(summary.group(0), r"Note")
@@ -535,6 +539,7 @@ class A6ChangelogTest(TextCase):
         released = re.search(r"(?m)^##\s+\[?3\.0\.0\b", self.text())
         self.assertIsNotNone(unreleased, "no `## Unreleased` section")
         self.assertIsNotNone(released)
+        assert unreleased is not None and released is not None
         self.assertLess(unreleased.start(), released.start())
 
     def test_a6_verify_has_no_modes_and_reuses_applicable_results(self):

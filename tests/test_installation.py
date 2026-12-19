@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, Dict, cast
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STAGED_SOURCES = (
@@ -331,7 +332,8 @@ def temporary_root(register) -> Path:
 
 
 def git(root: Path, *arguments: str) -> subprocess.CompletedProcess:
-    return subprocess.run([GIT, "-C", str(root), *arguments], capture_output=True, text=True, check=False)
+    # Every caller is skipped when git is missing (`skipUnless(GIT, ...)`).
+    return subprocess.run([cast("str", GIT), "-C", str(root), *arguments], capture_output=True, text=True, check=False)
 
 
 def core_fixture_project(parent: Path) -> Path:
@@ -397,7 +399,7 @@ def core_fixture_run(entrypoint: Path, project: Path, payloads: dict, environmen
     doctor = invoke(entrypoint, project, "doctor", environment=environment)
     for varying in ("runtime", "plugin_version"):
         doctor.get("result", {}).pop(varying, None)
-    steps = {
+    steps: Dict[str, Any] = {
         "doctor": doctor,
         "show": invoke(entrypoint, project, "show", "--seq", CORE_ITEM, environment=environment),
         "accept": invoke(

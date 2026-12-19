@@ -15,6 +15,7 @@ import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
+from typing import Any, Dict, cast
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_ROOT = REPO_ROOT / "scripts"
@@ -34,6 +35,7 @@ if str(SCRIPTS_ROOT) not in sys.path:
 
 from session_flow import InvalidIdentityError, RootBusyError  # noqa: E402
 from session_flow import records, store, views  # noqa: E402
+from session_flow._types import RecordContent, Request  # noqa: E402
 
 
 def sequence_lines(text):
@@ -63,9 +65,22 @@ def tree(root):
     }
 
 
-def request_for(project_root, source=None):
+def as_dict(value: Any) -> Dict[str, Any]:
+    """Read nested record metadata by key: the tests index it deeper than `JSONValue` allows."""
+    return value
+
+
+def load_operation(work: Path, operation_id: str) -> Dict[str, Any]:
+    """The journal of an operation; the tests that call this expect it to exist."""
+    journal = store.load_operation(work, operation_id)
+    assert journal is not None
+    return journal
+
+
+def request_for(project_root, source=None) -> Request:
     project_root = Path(project_root)
-    return {
+    # Deliberately partial: `board_path`, `html` and `name` stay absent, as these tests always built it.
+    return cast("Request", {
         "protocol": 1,
         "command": "import",
         "project_root": str(project_root),
@@ -76,7 +91,7 @@ def request_for(project_root, source=None):
         "task": None,
         "input": None if source is None else {"source": source},
         "config": {},
-    }
+    })
 
 
 class SequenceImport(unittest.TestCase):
@@ -172,7 +187,7 @@ class SequenceImport(unittest.TestCase):
     def test_apply_still_requires_an_explicit_namespace(self):
         request = request_for(self.project_root, "sequence-mixed.md")
         request["namespace"] = None
-        request["input"].update(apply=True, operation="unbound")
+        as_dict(request["input"]).update(apply=True, operation="unbound")
         with self.assertRaises(InvalidIdentityError):
             views.import_sequence(request)
 
@@ -251,7 +266,7 @@ class GeneratedSequence(unittest.TestCase):
         self.states = ("captured", "accepted", "active", "blocked", "done", "deferred", "cancelled")
         for index, state in enumerate(self.states, start=1):
             seq = f"SEQ-{300 + index}"
-            metadata = {
+            metadata: Dict[str, Any] = {
                 "format": 1, "namespace": NAMESPACE, "seq": seq, "revision": 1,
                 "title": state, "lifecycle": state, "order": 2 if state == "deferred" else index,
                 "priority": "P3",
@@ -366,10 +381,10 @@ class Selection(unittest.TestCase):
         entry = self.reasons["SEQ-203"]
         self.assertFalse(entry["eligible"])
         reason = " ".join(entry["reasons"])
-        self.assertIn(record["metadata"]["acceptance"]["fingerprint"], reason)
+        self.assertIn(as_dict(record["metadata"])["acceptance"]["fingerprint"], reason)
         self.assertIn(records.scope_fingerprint(record), reason)
         self.assertNotEqual(
-            record["metadata"]["acceptance"]["fingerprint"], records.scope_fingerprint(record)
+            as_dict(record["metadata"])["acceptance"]["fingerprint"], records.scope_fingerprint(record)
         )
 
     def test_an_item_awaiting_a_breakdown_is_refused(self):
@@ -505,7 +520,7 @@ class ImportApplied(LegacyImport):
         self.assertTrue(self.result["operation"]["commit"]["committed"])
 
     def test_the_operation_is_journalled_and_marked_applied(self):
-        document = store.load_operation(self.work, "import-0001")
+        document = load_operation(self.work, "import-0001")
         self.assertEqual(document["state"], "applied")
         self.assertEqual(document["command"], "import")
 
@@ -538,7 +553,7 @@ class ImportApplied(LegacyImport):
         self.assertEqual(states["SEQ-401"], "done")
         self.assertEqual(states["SEQ-402"], "deferred")
         self.assertEqual(states["SEQ-403"], "captured")
-        self.assertTrue(records.read_record(self.work / "seq-404" / "intent.md")["metadata"]
+        self.assertTrue(as_dict(records.read_record(self.work / "seq-404" / "intent.md")["metadata"])
                         ["provenance"]["auto"])
 
     def test_no_historical_file_is_moved_renamed_or_rewritten(self):
@@ -569,7 +584,7 @@ class ImportRecovery(LegacyImport):
     def test_an_interrupted_run_resumes_from_the_journal(self):
         self.interrupt()
         self.assertEqual(self.item_directories(), [])
-        self.assertEqual(store.load_operation(self.work, "import-0001")["state"], "prepared")
+        self.assertEqual(load_operation(self.work, "import-0001")["state"], "prepared")
         resumed = self.apply()
         self.assertTrue(resumed["operation"]["resumed"])
         self.assertTrue(resumed["verification"]["verified"])
@@ -596,7 +611,7 @@ class ImportRecovery(LegacyImport):
             with self.assertRaises(InvalidIdentityError) as caught:
                 self.apply()
         failure = caught.exception
-        self.assertEqual(failure.detail["mismatch"]["field"], "annotations")
+        self.assertEqual(as_dict(failure.detail["mismatch"])["field"], "annotations")
         self.assertEqual(failure.detail["commit"], git(self.work, "rev-parse", "HEAD").stdout.strip())
         self.assertIn("revert that commit", str(failure))
 
@@ -663,7 +678,7 @@ REWRITTEN_SCOPE = "Scope rewritten after acceptance."
 
 def accepted_metadata(seq, lifecycle, scope, task=None, accepted=True, **extra):
     """Metadata whose acceptance names the fingerprint of `scope`, as `accept` would record it."""
-    metadata = {
+    metadata: Dict[str, Any] = {
         "format": 1, "namespace": NAMESPACE, "seq": seq, "revision": 1, "title": f"Title {seq}",
         "lifecycle": lifecycle, "order": 1, "priority": "P2", "provenance": {"auto": False},
     }
@@ -671,7 +686,7 @@ def accepted_metadata(seq, lifecycle, scope, task=None, accepted=True, **extra):
         metadata.update(task=task, parent=seq)
     metadata.update(extra)
     if accepted:
-        record = {"metadata": metadata, "scope": scope, "body": ""}
+        record: RecordContent = {"metadata": metadata, "scope": scope, "body": ""}
         metadata["acceptance"] = {
             "accepted_at": "2026-10-22T13:00:00Z",
             "actor": "user:fixture",

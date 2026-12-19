@@ -179,6 +179,7 @@ class A5RuntimeDocsTest(TextCase):
         text = flat(skill("session-delegation"))
         start = re.search(r"close[- ]?out", text, re.IGNORECASE)
         self.assertIsNotNone(start, "no close-out section")
+        assert start is not None
         window = text[start.start() : start.start() + 3000]
         self.assertRegex(window, r"(?is)`?claim`?.*?`?record-result`?")
         self.assertRegex(window, r"(?i)`?done`?")

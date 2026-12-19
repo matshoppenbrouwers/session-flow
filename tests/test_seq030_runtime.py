@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, Dict, cast
 
 TESTS_ROOT = Path(__file__).resolve().parent
 if str(TESTS_ROOT) not in sys.path:
@@ -24,6 +25,7 @@ import test_records as _records_tests  # noqa: E402
 import test_store as _store_tests  # noqa: E402
 
 from session_flow import InapplicableEvidenceError, records, store  # noqa: E402
+from session_flow._types import Record  # noqa: E402
 
 AUTHORITY = _records_tests.AUTHORITY
 snapshot = _records_tests.snapshot
@@ -179,7 +181,7 @@ class A2UnknownKeyStoreTest(_store_tests.StoreCase):
         self.assert_unknown_key("record-result", payload("result.json"), "result", "actor", "expect_revision")
 
 
-def completion_record(entries: list, acceptance_applies: bool = True) -> dict:
+def completion_record(entries: list, acceptance_applies: bool = True) -> Record:
     """SEQ-002 with the given evidence. An entry is (criteria, result, applies)."""
     path = _records_tests.FIXTURES / "acceptance" / "seq-002" / "intent.md"
     record = records.parse_record(path.read_text(encoding="utf-8"))
@@ -189,7 +191,7 @@ def completion_record(entries: list, acceptance_applies: bool = True) -> dict:
         for criteria, result, applies in entries
     ]
     if not acceptance_applies:
-        record["metadata"]["acceptance"] = dict(record["metadata"]["acceptance"], fingerprint=STALE_FINGERPRINT)
+        record["metadata"]["acceptance"] = dict(cast("Dict[str, Any]", record["metadata"]["acceptance"]), fingerprint=STALE_FINGERPRINT)
     return record
 
 

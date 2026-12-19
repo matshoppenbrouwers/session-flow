@@ -22,6 +22,7 @@ import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
+from typing import Any, Dict, cast
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_ROOT = REPO_ROOT / "scripts"
@@ -44,6 +45,14 @@ if str(SCRIPTS_ROOT) not in sys.path:
 
 from session_flow import InvalidIdentityError  # noqa: E402
 from session_flow import records, store, views  # noqa: E402
+from session_flow._types import Request  # noqa: E402
+
+
+def load_operation(work: Path, operation_id: str) -> Dict[str, Any]:
+    """The journal of an operation; the tests that call this expect it to exist."""
+    journal = store.load_operation(work, operation_id)
+    assert journal is not None
+    return journal
 
 
 def git(root, *arguments):
@@ -151,7 +160,7 @@ class LegacyRepair(RepairRun):
     def source_text(self):
         return (self.project / LEGACY_SOURCE).read_text(encoding="utf-8")
 
-    def record_metadata(self, seq):
+    def record_metadata(self, seq) -> Dict[str, Any]:
         return records.read_record(self.work / seq.lower() / "intent.md")["metadata"]
 
 
@@ -281,7 +290,7 @@ class IntegrityRules(LegacyRepair):
     def test_the_import_lands_as_one_journalled_commit(self):
         self.assertEqual(self.result["imported"], IMPORTED)
         self.assertEqual(self.commits(), "2")
-        self.assertEqual(store.load_operation(self.work, "repair-0001")["state"], "applied")
+        self.assertEqual(load_operation(self.work, "repair-0001")["state"], "applied")
         self.assertTrue(self.result["verification"]["verified"])
 
     def test_every_identity_ever_seen_is_retired_and_none_is_reallocated(self):
@@ -340,7 +349,7 @@ class IdempotenceAndResumption(LegacyRepair):
     def test_an_interrupted_run_resumes_from_the_journal(self):
         interrupt(self)
         self.assertEqual(self.item_directories(), [])
-        self.assertEqual(store.load_operation(self.work, "repair-0001")["state"], "prepared")
+        self.assertEqual(load_operation(self.work, "repair-0001")["state"], "prepared")
         completed, body = self.apply()
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertTrue(body["result"]["operation"]["resumed"])
@@ -349,8 +358,9 @@ class IdempotenceAndResumption(LegacyRepair):
         self.assertEqual(sorted(self.retired()), IMPORTED + HISTORICAL_ONLY)
 
 
-def in_process_request(case, payload):
-    return {
+def in_process_request(case, payload) -> Request:
+    # Deliberately partial: `board_path`, `html` and `name` stay absent, as these tests always built it.
+    return cast("Request", {
         "protocol": 1,
         "command": "import",
         "project_root": str(case.project),
@@ -361,7 +371,7 @@ def in_process_request(case, payload):
         "task": None,
         "input": payload,
         "config": json.loads((case.project / ".session-flow.json").read_text(encoding="utf-8")),
-    }
+    })
 
 
 def interrupt(case):
@@ -377,7 +387,7 @@ def interrupt(case):
 class RoundTripVerification(LegacyRepair):
     """Stage 5 decides success, and it decides it by comparison."""
 
-    def corrupt_import(self, damage):
+    def corrupt_import(self, damage) -> Any:
         faithful = views.imported_item
 
         def damaged(entry, namespace, source, project_root):
@@ -420,10 +430,13 @@ class ReconcileDrift(RepairRun):
 
     def sequence_ids(self):
         text = self.sequence.read_text(encoding="utf-8")
-        return [ENTRY_LINE_RE.match(line).group("seq") for line in entry_lines(text)]
+        matches = [ENTRY_LINE_RE.match(line) for line in entry_lines(text)]
+        assert all(match is not None for match in matches)
+        return [match.group("seq") for match in matches if match is not None]
 
-    def claim_of(self, seq):
-        return records.read_record(self.work / seq.lower() / "intent.md")["metadata"]["claim"]
+    def claim_of(self, seq) -> Dict[str, Any]:
+        metadata: Dict[str, Any] = records.read_record(self.work / seq.lower() / "intent.md")["metadata"]
+        return metadata["claim"]
 
     def test_the_survey_names_each_drift_it_found(self):
         self.assertEqual(self.item_directories(), ["seq-501", "seq-502", "seq-503"])
