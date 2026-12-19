@@ -205,6 +205,7 @@ hand.
 | `backup` | Verify the configured work-root remote and push. |
 | `restore` | Check the work root out from that remote. |
 | `integrated` | Check whether a tested revision landed in a target branch, by a ladder of read-only Git checks. Never fetches or mutates. |
+| `claims` | List the live claims, or check paths against other actors' live claims with the `claim` overlap rule. Never mutates. |
 
 ### Payloads: `schema`
 

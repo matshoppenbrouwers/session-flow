@@ -47,6 +47,7 @@ COMMAND_FAMILIES = frozenset(
         "backup",
         "restore",
         "integrated",
+        "claims",
     }
 )
 TAXONOMY = frozenset(

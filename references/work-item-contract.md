@@ -161,6 +161,11 @@ prefix of the other. Four consequences follow, each of them deliberate:
   is inside `src/a`, and `src/ab` is not. A `path:lines` entry compares as its own string, so it
   does not overlap the plain file — narrow to line ranges only when nobody else claims the file.
 
+The read-only `claims` command lists the live claims and checks a list of paths against other
+actors' claims with this same rule. A sample pre-commit hook built on it can warn about, or block,
+a commit that touches another actor's claimed paths; it is opt-in and has the limits described in
+[workspace awareness](workspace-awareness.md).
+
 ## Lifecycle states and legal transitions
 
 Capture, acceptance, and action eligibility are three separate things. A new work item grants no
