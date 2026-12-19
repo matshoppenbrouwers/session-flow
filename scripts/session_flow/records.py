@@ -856,8 +856,8 @@ def release_retired_claim(previous: str, metadata: JSONObject) -> JSONObject:
 def check_record_claim(request: Request, current: Record, updated: Record) -> None:
     # Every caller went through `load_for_mutation`, which required the payload to be an object.
     payload = cast("JSONObject", request["input"])
-    # defect: `coordinator` is not checked to be a string; a non-string stands in as the actor.
-    actor = cast("str", named_actor(payload) or payload.get("coordinator", "session-flow"))
+    coordinator = payload.get("coordinator")
+    actor = named_actor(payload) or (coordinator if isinstance(coordinator, str) and coordinator else "session-flow")
     require_claim_holder(
         current,
         lifecycle_of(updated),
@@ -1026,8 +1026,7 @@ def record_scope_check(
         "scope": provenance["scope"],
         "at": provenance["at"],
     }
-    # defect: a `scope_checks` value that is not a list (only a hand edit stores one) fails here.
-    metadata[SCOPE_CHECKS_KEY] = list(cast("list[JSONValue]", metadata.get(SCOPE_CHECKS_KEY) or [])) + [check]
+    metadata[SCOPE_CHECKS_KEY] = kept_entries(metadata.get(SCOPE_CHECKS_KEY)) + [check]
     return check
 
 
@@ -1138,9 +1137,7 @@ def capture(request: Request) -> ResultObject:
     scope = payload.get("scope")
     if not isinstance(scope, str) or not scope.strip():
         raise InvalidRequestError("capture needs the acceptance-bearing `scope` text in its payload")
-    body = payload.get("body")
-    # A body that is not text is ignored, as `revise` ignores it (and as capture already treats a falsy one).
-    text = render_record(metadata, scope, body if isinstance(body, str) else "")
+    text = render_record(metadata, scope, text_field(payload, "body", ""))
     record = parse_record(text)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_record_file(path, text)
@@ -1154,6 +1151,27 @@ def capture(request: Request) -> ResultObject:
     }
 
 
+def text_field(payload: JSONObject, field: str, default: str) -> str:
+    """A payload's `scope` or `body` text; `default` when it sends none (missing or null)."""
+    value = payload.get(field)
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        raise InvalidRequestError(
+            f"`{field}` must be a string; send the {field} text or leave `{field}` out",
+            field=field,
+        )
+    return value
+
+
+def kept_entries(value: JSONValue) -> list[JSONValue]:
+    """The entries a metadata list field already holds. A field that is not a list (only a hand
+    edit writes one) is kept as one entry rather than iterated; readers such as `evidence_entries`
+    ignore it until the next append normalises it into a list."""
+    kept = value or []
+    return list(kept) if isinstance(kept, list) else [kept]
+
+
 def changed_keys(stored: JSONObject, patch: JSONObject, keys: Iterable[str]) -> list[str]:
     return [key for key in keys if key in patch and patch[key] != stored.get(key)]
 
@@ -1163,8 +1181,7 @@ def canonical_entry(entry: JSONValue) -> str:
 
 
 def evidence_appends_only(stored: JSONObject, sent: JSONValue) -> bool:
-    # defect: an `evidence` value that is not a list (only a hand edit stores one) fails here.
-    kept = cast("list[JSONValue]", stored.get(EVIDENCE_KEY) or [])
+    kept = kept_entries(stored.get(EVIDENCE_KEY))
     return (
         isinstance(sent, list)
         and len(sent) >= len(kept)
@@ -1185,7 +1202,7 @@ def check_evidence_patch(stored: JSONObject, patch: JSONObject) -> None:
             "then any new entries after them"
         )
     # `evidence_appends_only` was true, so `sent` is a list.
-    appended = cast("list[JSONValue]", sent)[len(cast("list[JSONValue]", stored.get(EVIDENCE_KEY) or [])) :]
+    appended = cast("list[JSONValue]", sent)[len(kept_entries(stored.get(EVIDENCE_KEY))) :]
     if any(isinstance(entry, dict) and entry.get("source") == RESULT_EVIDENCE_SOURCE for entry in appended):
         raise InvalidRequestError(
             f'`source: "{RESULT_EVIDENCE_SOURCE}"` is reserved for the entries `record-result` builds; '
@@ -1229,14 +1246,8 @@ def apply_revision_edits(current: Record, payload: JSONObject) -> Record:
             lifecycle_of(current), edits["lifecycle"], payload.get("correction")
         )
     if payload.get("correction"):
-        # defect: a `corrections` value that is not a list (only a hand edit stores one) fails here.
-        metadata["corrections"] = list(cast("list[JSONValue]", metadata.get("corrections") or [])) + [payload["correction"]]
-    scope, body = payload.get("scope"), payload.get("body")
-    return as_record(
-        metadata,
-        scope if isinstance(scope, str) else current["scope"],
-        body if isinstance(body, str) else current["body"],
-    )
+        metadata["corrections"] = kept_entries(metadata.get("corrections")) + [payload["correction"]]
+    return as_record(metadata, text_field(payload, "scope", current["scope"]), text_field(payload, "body", current["body"]))
 
 
 def load_for_mutation(request: Request, command: str, valid: frozenset[str]) -> tuple[Path, Record, JSONObject]:
