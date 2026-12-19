@@ -354,6 +354,7 @@ LIFECYCLE_ACCEPTED = "accepted"
 LIFECYCLE_ACTIVE = "active"
 LIFECYCLE_BLOCKED = "blocked"
 LIFECYCLE_DONE = "done"
+LIFECYCLE_DEFERRED = "deferred"
 LIFECYCLE_CANCELLED = "cancelled"
 CLOSED_LIFECYCLES = (LIFECYCLE_DONE, LIFECYCLE_CANCELLED)
 TASK_VIEW_PREFIX = "_"
@@ -368,6 +369,16 @@ LEGAL_TRANSITIONS = {
     "cancelled": ("captured",),
 }
 CLAIM_EXEMPT_TRANSITIONS = ((LIFECYCLE_CAPTURED, LIFECYCLE_ACCEPTED),)
+# Moves out of a state that takes no claim: an unclaimed record needs a named decision actor instead.
+DECISION_ACTOR_TRANSITIONS = (
+    (LIFECYCLE_CAPTURED, LIFECYCLE_DEFERRED),
+    (LIFECYCLE_CAPTURED, LIFECYCLE_CANCELLED),
+    (LIFECYCLE_DEFERRED, LIFECYCLE_ACCEPTED),
+    (LIFECYCLE_DEFERRED, LIFECYCLE_CAPTURED),
+    (LIFECYCLE_DEFERRED, LIFECYCLE_CANCELLED),
+    (LIFECYCLE_CANCELLED, LIFECYCLE_CAPTURED),
+)
+RETIRED_LIFECYCLES = (LIFECYCLE_DEFERRED, LIFECYCLE_CANCELLED)
 REOPENING_TRANSITIONS = (("done", "active"), ("cancelled", "captured"))
 
 PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
@@ -743,6 +754,9 @@ def require_claim_holder(current: dict, target: str, authority: dict) -> None:
     identity = current["identity"]
     name = record_name(identity)
     claim = current["metadata"].get("claim")
+    if not isinstance(claim, dict) and (held, target) in DECISION_ACTOR_TRANSITIONS:
+        require_decision_actor(name, identity, held, target, authority)
+        return
     if not isinstance(claim, dict):
         raise MissingAuthorityError(
             f"{name} carries no claim, so {authority['command']} cannot move it from {held} to "
@@ -764,13 +778,40 @@ def require_claim_holder(current: dict, target: str, authority: dict) -> None:
         )
 
 
+def require_decision_actor(name: str, identity: dict, held: str, target: str, authority: dict) -> None:
+    """A record that takes no claim changes lifecycle only for a payload that names its `actor`."""
+    if authority.get("decision_actor"):
+        return
+    raise MissingAuthorityError(
+        f"{name} is {held} and takes no claim, so {authority['command']} moves it to {target} only "
+        "for a decision actor; name who decided in the payload's `actor`",
+        seq=identity["seq"],
+        lifecycle=held,
+        requested=target,
+    )
+
+
+def named_actor(payload: dict):
+    """The payload's own `actor`, or None when it names none and the coordinator stands in."""
+    actor = payload.get("actor")
+    return actor if isinstance(actor, str) and actor else None
+
+
+def release_retired_claim(previous: str, metadata: dict) -> dict:
+    """A move to `deferred` or `cancelled` drops the claim, so a retired record is held by no one."""
+    target = metadata.get("lifecycle", LIFECYCLE_CAPTURED)
+    if target != previous and target in RETIRED_LIFECYCLES:
+        metadata.pop("claim", None)
+    return metadata
+
+
 def check_record_claim(request: dict, current: dict, updated: dict) -> None:
     payload = request["input"]
-    actor = payload.get("actor")
-    if not isinstance(actor, str) or not actor:
-        actor = payload.get("coordinator", "session-flow")
+    actor = named_actor(payload) or payload.get("coordinator", "session-flow")
     require_claim_holder(
-        current, lifecycle_of(updated), {"command": request["command"], "actor": actor}
+        current,
+        lifecycle_of(updated),
+        {"command": request["command"], "actor": actor, "decision_actor": named_actor(payload)},
     )
 
 
@@ -1155,6 +1196,7 @@ def revise(request: dict) -> dict:
     path, current, payload = load_for_mutation(request, "revise", REVISE_KEYS)
     updated = apply_revision_edits(current, payload)
     check_record_claim(request, current, updated)
+    release_retired_claim(lifecycle_of(current), updated["metadata"])
     check = settle_scope(current, updated, scope_decision(payload))
     check_completed_record(request, current, updated)
     updated["metadata"]["revision"] = advance_revision(current, updated)
@@ -1203,6 +1245,7 @@ def accept(request: dict) -> dict:
     )
     updated = as_record(metadata, current["scope"], current["body"])
     check_record_claim(request, current, updated)
+    release_retired_claim(lifecycle_of(current), metadata)
     check_completed_record(request, current, updated)
     metadata["revision"] = advance_revision(current, updated)
     text = render_record(metadata, current["scope"], current["body"])
