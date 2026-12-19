@@ -89,6 +89,13 @@ class ChangeTextTests(ShapeCase):
         self.assert_refused(answer, "body")
         self.assertEqual(before, snapshot(self.root))
 
+    def test_a_null_body_keeps_the_stored_body(self):
+        before = records.read_record(store.record_path(self.root, "SEQ-001"))["body"]
+        answer = self.transition("lifecycle-change.json", metadata=None, body=None)
+        self.assertTrue(answer["ok"], answer)
+        record = records.read_record(store.record_path(self.root, "SEQ-001"))
+        self.assertEqual(before, record["body"])
+
     def test_text_scope_and_body_still_apply(self):
         answer = self.transition(
             "lifecycle-change.json", metadata=None, scope="A narrower scope.", body="New body."

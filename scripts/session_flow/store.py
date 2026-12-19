@@ -67,10 +67,13 @@ if TYPE_CHECKING:
     Ownership = JSONObject
 
     class _PlannedChangeRequired(TypedDict):
-        seq: str
+        """The fields every planned write carries. `seq` and `revision` are None only on the
+        tombstone-index write, which is no record."""
+
+        seq: Optional[str]
         task: Optional[str]
         path: Path  # a Path while planned; `journal_entry` writes it as `str(path)`
-        revision: int
+        revision: Optional[int]
         before: Optional[str]
         after: str
         content: str
@@ -664,7 +667,7 @@ def block_on_pending(work_root: Path, operation_id: str) -> None:
     if blocking:
         raise RootBusyError(
             f"the work root has {len(blocking)} prepared operation(s) awaiting recovery "
-            f"({', '.join(cast('list[str]', blocking))}); run reconcile before applying another operation",
+            f"({', '.join(str(operation) for operation in blocking)}); run reconcile before applying another operation",
             pending_operations=blocking,
         )
 
@@ -771,30 +774,12 @@ def check_lifecycle_authority(
         records.check_completion(work_root, judged or current)
 
 
-def kept_entries(value: JSONValue) -> list[JSONValue]:
-    """The entries a metadata list field already holds. A field that is not a list (only a hand
-    edit writes one) is kept as one entry rather than iterated."""
-    kept = value or []
-    return list(kept) if isinstance(kept, list) else [kept]
-
-
 def record_correction(metadata: JSONObject, correction: JSONValue) -> JSONObject:
     """Append the correction that accounts for a change, as `revise` records its own."""
     if not correction:
         return metadata
-    metadata["corrections"] = kept_entries(metadata.get("corrections")) + [correction]
+    metadata["corrections"] = records.kept_entries(metadata.get("corrections")) + [correction]
     return metadata
-
-
-def text_field(change: JSONObject, field: str, default: str) -> str:
-    """A change's `scope` or `body` text, or `default` when it sends none."""
-    value = change.get(field, default)
-    if not isinstance(value, str):
-        raise InvalidRequestError(
-            f"`{field}` must be a string; send the {field} text or leave `{field}` out",
-            field=field,
-        )
-    return value
 
 
 def updated_record(
@@ -804,8 +789,8 @@ def updated_record(
     records.release_retired_claim(records.lifecycle_of(current), metadata)
     updated: RecordContent = {
         "metadata": record_correction(metadata, authority["correction"]),
-        "scope": text_field(change, "scope", current["scope"]),
-        "body": text_field(change, "body", current["body"]),
+        "scope": records.text_field(change, "scope", current["scope"]),
+        "body": records.text_field(change, "body", current["body"]),
     }
     updated["metadata"]["revision"] = records.advance_revision(current, updated)
     return updated
@@ -850,7 +835,7 @@ def with_result_evidence(current: Record, patch: JSONObject, actor: str) -> JSON
     if result.get("evidence") is None:
         return patch
     entry = result_evidence_entry(current, result["evidence"], actor, result["recorded_at"])
-    held = kept_entries(current["metadata"].get(records.EVIDENCE_KEY))
+    held = records.kept_entries(current["metadata"].get(records.EVIDENCE_KEY))
     return {**patch, records.EVIDENCE_KEY: held + [entry]}
 
 
@@ -975,7 +960,7 @@ def plan_new_record(
     work_root: Path, namespace: Namespace, change: JSONObject, seq: str
 ) -> PlannedChange:
     scope = new_record_scope(change)
-    body = text_field(change, "body", "")
+    body = records.text_field(change, "body", "")
     # `record_path` hands any non-None task to `parse_task_id`, which raises unless it is a string.
     task = cast("str | None", change.get("task"))
     path = record_path(work_root, seq, task)
@@ -1029,7 +1014,7 @@ def plan_changes(
     fresh = [change for change in checked if change.get("new")]
     for change in fresh:
         new_record_scope(change)
-        text_field(change, "body", "")
+        records.text_field(change, "body", "")
     stored = {
         index: plan_existing_record(work_root, namespace, change, authority)
         for index, change in enumerate(checked)
@@ -1092,7 +1077,7 @@ def apply_planned_changes(plan: list[PlannedChange]) -> None:
         write_atomic(Path(entry["path"]), entry["content"])
 
 
-def with_not_closed(result: ResultObject, entries: list[PlannedChange]) -> ResultObject:
+def with_not_closed(result: ResultObject, entries: Sequence[Mapping[str, object]]) -> ResultObject:
     """The result carrying why a passing task stayed open, when one change says so."""
     reasons = [reason for entry in entries if (reason := entry.get("not_closed"))]
     return {**result, "not_closed": reasons[0]} if reasons else result
@@ -1309,7 +1294,7 @@ def written_views(views_result: ResultObject) -> dict[str, str]:
 
 
 def touched_items(entries: Sequence[Mapping[str, object]]) -> set[str]:
-    return {str(entry["seq"]) for entry in entries}
+    return {seq for entry in entries if isinstance(seq := entry["seq"], str)}
 
 
 def first_line(completed: subprocess.CompletedProcess[str] | None) -> str:
@@ -2002,8 +1987,7 @@ def recovered_result(document: JSONObject, namespace: Namespace) -> ResultObject
             for change in changes
         ],
     }
-    # `with_not_closed` reads only `not_closed`, which a journal entry carries as it does a plan.
-    return with_not_closed(result, cast("list[PlannedChange]", changes))
+    return with_not_closed(result, changes)
 
 
 def reconcile_operation(work_root: Path, namespace: Namespace, document: JSONObject) -> ResultObject:
@@ -2289,7 +2273,7 @@ def imported_record_change(work_root: Path, item: ImportedItem) -> PlannedChange
         "seq": seq,
         "task": None,
         "path": path,
-        # defect: the survey builds the metadata, so `revision` is an int unless a source file says otherwise.
+        # `imported_item` sets `revision` to 1.
         "revision": cast("int", item["metadata"].get("revision", 1)),
         "before": None,
         "after": after,
@@ -2314,19 +2298,15 @@ def tombstone_change(
     )
     text = json.dumps(document, indent=2, sort_keys=True) + "\n"
     path = tombstones_path(work_root)
-    # The index is no record, so it has no `seq` or `revision`; `PlannedChange` names both as set.
-    return cast(
-        "PlannedChange",
-        {
-            "seq": None,
-            "task": None,
-            "path": path,
-            "revision": None,
-            "before": current_digest(path),
-            "after": records.digest(text),
-            "content": text,
-        },
-    )
+    return {
+        "seq": None,
+        "task": None,
+        "path": path,
+        "revision": None,
+        "before": current_digest(path),
+        "after": records.digest(text),
+        "content": text,
+    }
 
 
 def plan_import_changes(

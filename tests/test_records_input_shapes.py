@@ -54,17 +54,68 @@ class CaptureShapeTest(unittest.TestCase):
         metadata = records.build_capture_metadata(request(), {"metadata": {"provenance": {"by": "me"}}, "auto": True})
         self.assertEqual({"by": "me", "auto": True}, metadata["provenance"])
 
-    def test_a_body_that_is_not_text_is_ignored_like_revise_does(self):
+    def test_a_body_that_is_not_text_is_refused_naming_the_field(self):
         import tempfile
 
         for body in (5, ["x"], {"a": 1}):
             with self.subTest(body=body):
                 with tempfile.TemporaryDirectory() as root:
-                    result = records.capture(
-                        request(work_root=root, input={"scope": "do it", "body": body})
-                    )
-                    written = records.read_record(Path(result["path"]))
-                    self.assertEqual("", written["body"])
+                    with self.assertRaises(session_flow.InvalidRequestError) as raised:
+                        records.capture(request(work_root=root, input={"scope": "do it", "body": body}))
+                    self.assertEqual("body", raised.exception.detail["field"])
+                    self.assertEqual([], [p for p in Path(root).rglob("*") if p.is_file()])
+
+
+def captured(root: str) -> Path:
+    result = records.capture(request(work_root=root, input={"scope": "do it", "body": "kept body"}))
+    return Path(result["path"])
+
+
+class ReviseTextTest(unittest.TestCase):
+    def test_scope_and_body_that_are_not_text_are_refused_and_the_record_is_unchanged(self):
+        import tempfile
+
+        for field, value in (("scope", 5), ("body", ["x"])):
+            with self.subTest(field=field):
+                with tempfile.TemporaryDirectory() as root:
+                    path = captured(root)
+                    before = path.read_bytes()
+                    payload = {"expect_revision": 1, field: value}
+                    with self.assertRaises(session_flow.InvalidRequestError) as raised:
+                        records.revise(request(work_root=root, input=payload))
+                    self.assertEqual(field, raised.exception.detail["field"])
+                    self.assertEqual(before, path.read_bytes())
+
+    def test_a_null_body_keeps_the_body(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as root:
+            path = captured(root)
+            records.revise(request(work_root=root, command="revise", input={"expect_revision": 1, "body": None}))
+            self.assertEqual("kept body", records.read_record(path)["body"])
+
+
+class StoredListAppendTest(unittest.TestCase):
+    def test_a_stored_corrections_that_is_not_a_list_is_kept_as_one_entry(self):
+        for stored in ("abc", {"a": 1}):
+            with self.subTest(stored=stored):
+                correction = {"reason": "fix"}
+                metadata = cast("Any", {"corrections": stored})
+                updated = records.apply_revision_edits(
+                    record(metadata), {"correction": correction}
+                )
+                self.assertEqual([stored, correction], updated["metadata"]["corrections"])
+
+    def test_a_stored_scope_checks_that_is_not_a_list_is_kept_as_one_entry(self):
+        metadata = cast("Any", {"scope_checks": "x"})
+        provenance = cast("Any", {"actor": "a", "authority": "u", "scope": "s", "at": "t"})
+        check = records.record_scope_check(metadata, "same-meaning", None, "fp", provenance)
+        self.assertEqual(["x", check], metadata["scope_checks"])
+
+    def test_a_stored_evidence_that_is_not_a_list_is_kept_as_one_entry(self):
+        stored = cast("Any", {"evidence": "abc"})
+        self.assertTrue(records.evidence_appends_only(stored, ["abc", {"criteria": "c"}]))
+        records.check_evidence_patch(stored, {"evidence": ["abc", {"criteria": "c"}]})
 
 
 class SortKeyShapeTest(unittest.TestCase):
