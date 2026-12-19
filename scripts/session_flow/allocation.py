@@ -28,6 +28,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from session_flow import (
     AllocationUnavailableError,
@@ -35,6 +36,9 @@ from session_flow import (
     InvalidRequestError,
     UnsupportedFormatError,
 )
+
+if TYPE_CHECKING:
+    from session_flow._types import JSONValue, RegistryBinding, RegistryState
 
 GIT_TIMEOUT = 60
 REGISTRY_FILE = "ids.json"
@@ -136,14 +140,14 @@ def parse_binding(value, valid: frozenset, error) -> dict:
     return {"remote": remote, "ref": ref}
 
 
-def parse_setting(value):
+def parse_setting(value: JSONValue) -> str | RegistryBinding | None:
     """The setting stored in namespace.json: a registry binding, "local", or None when it says nothing."""
     if value is None or value == LOCAL:
         return value
     return parse_binding(value, SETTING_KEYS, InvalidIdentityError)
 
 
-def binding_on_default_branch(work_root: Path, namespace: str, filename: str):
+def binding_on_default_branch(work_root: Path, namespace: str, filename: str) -> RegistryBinding | None:
     """The registry binding a remote's default branch records for this namespace, or None.
 
     A checkout of a branch that predates the binding would otherwise allocate from
@@ -166,7 +170,7 @@ def binding_on_default_branch(work_root: Path, namespace: str, filename: str):
     return None
 
 
-def parse_request(value) -> tuple:
+def parse_request(value: JSONValue) -> tuple[RegistryBinding | None, int]:
     """The binding a bind-namespace payload asks for, and the floor to register with it."""
     if value == LOCAL:
         return None, 0
@@ -181,7 +185,7 @@ def parse_request(value) -> tuple:
     return binding, floor
 
 
-def ids_on_refs(work_root: Path) -> set:
+def ids_on_refs(work_root: Path) -> set[str]:
     """Identities whose item directory stands under the work root on any local or remote-tracking ref."""
     prefix = git_value(work_root, ["rev-parse", "--show-prefix"])
     if prefix is None:
@@ -362,7 +366,9 @@ def advance(work_root: Path, namespace: str, binding: dict, floor: int, take: in
     raise unavailable(binding, f"another clone won the registry {ATTEMPTS} times in a row")
 
 
-def reserve(work_root: Path, namespace: str, binding: dict, local_highest: int, operation_id: str, count=1) -> dict:
+def reserve(
+    work_root: Path, namespace: str, binding: RegistryBinding, local_highest: int, operation_id: str, count: int = 1
+) -> RegistryState:
     """Take the next `count` identity numbers in one push. They end at `highest` in the result."""
 
     def message(highest: int) -> str:
@@ -373,7 +379,7 @@ def reserve(work_root: Path, namespace: str, binding: dict, local_highest: int, 
     return advance(work_root, namespace, binding, local_highest, count, message)
 
 
-def register(work_root: Path, namespace: str, binding: dict, floor: int) -> dict:
+def register(work_root: Path, namespace: str, binding: RegistryBinding, floor: int) -> RegistryState:
     """Create the registry if it is absent and raise it to `floor`, reserving nothing.
 
     What this clone last saw in the registry counts toward the floor, so a ref that
@@ -387,7 +393,7 @@ def register(work_root: Path, namespace: str, binding: dict, floor: int) -> dict
     return advance(work_root, namespace, binding, max(floor, known), 0, message)
 
 
-def known_highest(work_root: Path, binding: dict, namespace: str):
+def known_highest(work_root: Path, binding: RegistryBinding, namespace: str) -> int | None:
     """The highest number in a registry, from the remote when it answers and else as last seen here."""
     try:
         tip = remote_tip(work_root, binding)
@@ -398,7 +404,7 @@ def known_highest(work_root: Path, binding: dict, namespace: str):
     return last_known(work_root, binding, namespace)
 
 
-def last_known(work_root: Path, binding: dict, namespace: str):
+def last_known(work_root: Path, binding: RegistryBinding, namespace: str) -> int | None:
     """The highest number in the registry as last fetched or pushed here, read without the network."""
     tip = git_value(work_root, ["rev-parse", "--verify", "--quiet", tracking_ref(binding) + "^{commit}"])
     if not tip:

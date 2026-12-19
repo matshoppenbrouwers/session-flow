@@ -57,6 +57,44 @@ session-flow skill invocation from local Claude Code transcripts, by default tho
 `~/.claude/projects`. It only reads, skips what it cannot parse, and always exits 0. It is not part
 of the suite or of the installed plugin, because the transcript format is not a stable contract.
 
+## Type Checking
+
+The runtime is type-checked with [pyright](https://github.com/microsoft/pyright): `strict` for
+`scripts/` (the entrypoint and the `session_flow` package), `basic` for `tests/` and `dev/`, against
+Python 3.9. `pyrightconfig.json` at the repository root holds the settings, so run it from there
+with no arguments:
+
+```bash
+pyright
+```
+
+pyright is a development tool only. Installing or running session-flow never needs it, and the
+runtime stays standard-library Python. Install it once with any of:
+
+```bash
+pipx install pyright          # or: uv tool install pyright
+npm install --global pyright
+```
+
+The PyPI package is a wrapper that fetches Node.js on first use. `tests/test_typecheck.py` runs
+pyright when it is on `PATH` and skips when it is not, so the suite still needs nothing but Python.
+
+Conventions the configuration relies on:
+
+- Shared types live in `scripts/session_flow/_types.py`. Modules import them under
+  `if TYPE_CHECKING:` with `from __future__ import annotations`, and write a `cast` target as a
+  string (`cast("Record", value)`), so the types cost nothing at run time.
+- Anything decoded from JSON (a record's metadata fence, an `--input` payload,
+  `.session-flow.json`) is `JSONValue` or `JSONObject` until checked. Narrow it with
+  `isinstance`; cast to a `TypedDict` only where the validation that justifies it has just run.
+- Only Python 3.9 typing may run: no `X | Y` outside annotations, no `typing_extensions`, and
+  optional `TypedDict` keys through a `total=False` subclass. `pythonVersion` makes pyright refuse
+  anything newer.
+- A finding that cannot be fixed without distorting the code takes a rule-specific
+  `# pyright: ignore[ruleName]` with the reason on the same line, never a bare ignore.
+- `scripts/session-flow.py` must still parse on old interpreters so it can tell them to upgrade,
+  so its signatures are `# type:` comments rather than annotations.
+
 ## Pull Request Guidelines
 
 - One skill per PR (unless tightly coupled)

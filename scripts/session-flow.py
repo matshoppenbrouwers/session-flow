@@ -9,12 +9,23 @@ that guard passes.
 Free text reaches the runtime through --input <file> as JSON. No option takes
 interpolated issue text, no argument is passed to a shell, and no record content
 is executed.
+
+For the same reason the signatures are type comments, which the type checker reads
+and every interpreter ignores, and their names are imported only for the checker.
 """
+# The type comments are deliberate (see above), so this file alone allows them.
+# pyright: reportTypeCommentUsage=false
 
 import argparse
 import json
 import os
 import sys
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Dict, List, NoReturn, Optional, Sequence, Union
+
+    from session_flow._types import ErrorObject, Handler, JSONObject, JSONValue, Outcome, Request, ResultObject
 
 PROTOCOL_VERSION = 1
 MINIMUM_PYTHON = (3, 9)
@@ -67,10 +78,12 @@ RUNTIME_LIMITATIONS = (
 
 
 def version_string(version_info):
+    # type: (Sequence[Union[int, str]]) -> str
     return "%d.%d.%d" % (version_info[0], version_info[1], version_info[2])
 
 
 def runtime_error(version_info):
+    # type: (Sequence[Union[int, str]]) -> Optional[ErrorObject]
     """Return the named error for an unsupported interpreter, or None."""
     if tuple(version_info[:2]) >= MINIMUM_PYTHON:
         return None
@@ -87,7 +100,8 @@ def runtime_error(version_info):
 
 
 def emit(command, payload, exit_code=0, diagnostic=None):
-    body = {"protocol": PROTOCOL_VERSION, "command": command}
+    # type: (Optional[str], Outcome, int, Optional[str]) -> int
+    body = {"protocol": PROTOCOL_VERSION, "command": command}  # type: Dict[str, object]
     body.update(payload)
     sys.stdout.write(json.dumps(body, indent=2, sort_keys=True) + "\n")
     if diagnostic:
@@ -99,16 +113,19 @@ class ArgumentFailure(Exception):
     """A command-line argument error, carried to main so it answers on the protocol."""
 
     def __init__(self, message, usage):
+        # type: (str, str) -> None
         super().__init__(message)
         self.usage = usage
 
 
 class ProtocolArgumentParser(argparse.ArgumentParser):
     def error(self, message):
+        # type: (str) -> NoReturn
         raise ArgumentFailure(message, self.format_usage())
 
 
 def build_parser():
+    # type: () -> ProtocolArgumentParser
     parser = ProtocolArgumentParser(
         prog="session-flow.py",
         description="Deterministic local operations on work-item records.",
@@ -128,6 +145,7 @@ def build_parser():
 
 
 def parse_arguments(arguments):
+    # type: (Sequence[str]) -> argparse.Namespace
     parser = build_parser()
     args = parser.parse_args(arguments)
     if args.name is not None and args.command != "schema":
@@ -139,6 +157,7 @@ VALUE_OPTIONS = ("--project-root", "--namespace", "--seq", "--task", "--input")
 
 
 def named_command(arguments):
+    # type: (Sequence[str]) -> Optional[str]
     """The first word that is not an option or an option's value, when it names a command."""
     words = iter(arguments)
     for word in words:
@@ -153,6 +172,7 @@ def named_command(arguments):
 
 
 def read_json(path, description):
+    # type: (str, str) -> JSONValue
     from session_flow import InvalidRequestError
 
     try:
@@ -171,6 +191,7 @@ def read_json(path, description):
 
 
 def load_config(project_root):
+    # type: (str) -> JSONObject
     path = os.path.join(project_root, CONFIG_FILE)
     if not os.path.isfile(path):
         return {}
@@ -183,20 +204,27 @@ def load_config(project_root):
 
 
 def configured_path(project_root, config, key, default):
-    paths = config.get("paths") if isinstance(config.get("paths"), dict) else {}
-    value = paths.get(key) if isinstance(paths.get(key), str) else default
+    # type: (str, JSONObject, str, str) -> str
+    paths = config.get("paths")
+    paths = paths if isinstance(paths, dict) else {}
+    value = paths.get(key)
+    value = value if isinstance(value, str) else default
     return os.path.abspath(os.path.join(project_root, value))
 
 
 def configured_board(project_root, config):
+    # type: (str, JSONObject) -> Optional[str]
     """The configured board path, or None: the board is regenerated on every write only on opt-in."""
-    paths = config.get("paths") if isinstance(config.get("paths"), dict) else {}
-    if not isinstance(paths.get("board"), str):
+    paths = config.get("paths")
+    paths = paths if isinstance(paths, dict) else {}
+    board = paths.get("board")
+    if not isinstance(board, str):
         return None
-    return os.path.abspath(os.path.join(project_root, paths["board"]))
+    return os.path.abspath(os.path.join(project_root, board))
 
 
 def build_request(args):
+    # type: (argparse.Namespace) -> Request
     project_root = os.path.abspath(args.project_root)
     config = load_config(project_root)
     payload = read_json(args.input, "input payload") if args.input else None
@@ -218,6 +246,7 @@ def build_request(args):
 
 
 def resolve_handler(target):
+    # type: (str) -> Optional[Handler]
     """Return the module function for a dispatch target, or None when it has not landed."""
     import importlib
 
@@ -232,7 +261,8 @@ def resolve_handler(target):
 
 
 def command_availability():
-    report = {}
+    # type: () -> Dict[str, Dict[str, object]]
+    report = {}  # type: Dict[str, Dict[str, object]]
     for command in sorted(DISPATCH):
         target = DISPATCH[command]
         available = target == BUILTIN or resolve_handler(target) is not None
@@ -241,6 +271,7 @@ def command_availability():
 
 
 def plugin_version():
+    # type: () -> JSONValue
     if not os.path.isfile(PLUGIN_MANIFEST):
         return None
     manifest = read_json(PLUGIN_MANIFEST, "plugin manifest")
@@ -248,22 +279,28 @@ def plugin_version():
 
 
 def storage_report(request):
+    # type: (Request) -> ResultObject
+    limitations = list(RUNTIME_LIMITATIONS)  # type: List[object]
     report = {
         "work_root": request["work_root"],
         "work_root_present": os.path.isdir(request["work_root"]),
         "sequence_path": request["sequence_path"],
-        "limitations": list(RUNTIME_LIMITATIONS),
-    }
+        "limitations": limitations,
+    }  # type: ResultObject
     hook = resolve_handler(STORAGE_REPORT_HOOK)
     if hook is None:
         return report
+    from typing import cast
+
     extra = dict(hook(request))
-    report["limitations"].extend(extra.pop("limitations", []))
+    # store.work_root_report lists its limitations as strings, as the ones above are.
+    limitations.extend(cast("List[str]", extra.pop("limitations", [])))
     report.update(extra)
     return report
 
 
 def doctor(request):
+    # type: (Request) -> ResultObject
     from session_flow import ERROR_CODES, RECORD_FORMAT_VERSION
 
     report = {
@@ -280,7 +317,7 @@ def doctor(request):
         "storage": storage_report(request),
         "commands": command_availability(),
         "errors": dict(ERROR_CODES),
-    }
+    }  # type: ResultObject
     continuation = resolve_handler(CONTINUATION_REPORT_HOOK)
     if continuation is not None:
         report["continuation"] = continuation(request)
@@ -288,6 +325,7 @@ def doctor(request):
 
 
 def run(request):
+    # type: (Request) -> ResultObject
     from session_flow import NotImplementedCommandError
 
     command = request["command"]
@@ -316,6 +354,7 @@ def run(request):
 
 
 def main(argv=None):
+    # type: (Optional[Sequence[str]]) -> int
     guard = runtime_error(sys.version_info)
     if guard is not None:
         return emit(None, {"ok": False, "error": guard}, 1, INSTALL_INSTRUCTION)
@@ -338,7 +377,7 @@ def main(argv=None):
         # Consumers parse stdout, so an unexpected failure still answers on the protocol.
         import traceback
 
-        detail = {"code": "internal", "message": "%s: %s" % (type(error).__name__, error), "detail": {}}
+        detail = {"code": "internal", "message": "%s: %s" % (type(error).__name__, error), "detail": {}}  # type: ErrorObject
         return emit(args.command, {"ok": False, "error": detail}, 1, traceback.format_exc())
 
 

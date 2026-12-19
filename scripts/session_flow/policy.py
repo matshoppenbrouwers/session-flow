@@ -17,7 +17,7 @@ from __future__ import annotations
 import posixpath
 import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from session_flow import (
     InvalidPolicyError,
@@ -25,6 +25,9 @@ from session_flow import (
     SessionFlowError,
     records,
 )
+
+if TYPE_CHECKING:
+    from session_flow._types import GoalPolicy, Identity, JSONObject, JSONValue, Record, RecordContent, Request, ResultObject
 
 POLICY_KEY = "continuation"
 AUTONOMY_KEY = "autonomy"
@@ -277,7 +280,7 @@ def checked_hard_stops(policy: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(list(HARD_STOPS) + [entry.strip() for entry in extra]))
 
 
-def goal_policy(request: dict[str, Any]) -> dict[str, Any] | None:
+def goal_policy(request: Request) -> GoalPolicy | None:
     """The validated goal policy, or None in guided mode. A malformed goal policy is refused."""
     policy = configured_policy(request)
     if autonomy_of(policy) != AUTONOMY_GOAL or not isinstance(policy, dict):
@@ -384,7 +387,7 @@ def check_capacity(request: dict[str, Any], goal: dict[str, Any], target: dict[s
     )
 
 
-def check_claim(request: dict[str, Any], goal: dict[str, Any] | None, current: dict[str, Any], target: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
+def check_claim(request: Request, goal: GoalPolicy | None, current: Record, target: Identity, payload: JSONObject) -> JSONObject | None:
     """Judge a claim against a goal policy, and return the stamp the claim records, or None.
 
     Records the policy does not cover keep guided behaviour, so another session working other items
@@ -456,7 +459,7 @@ def check_policy_widening(request: dict[str, Any], goal: dict[str, Any] | None, 
         )
 
 
-def check_widening(request: dict[str, Any], current: dict[str, Any], updated: dict[str, Any], correction: Any) -> None:
+def check_widening(request: Request, current: Record, updated: RecordContent, correction: JSONValue) -> None:
     """Refuse a widening of `allowed_paths` that a goal policy does not allow.
 
     Guided mode keeps today's behaviour: the runtime never reads the policy for a widening unless the
@@ -487,7 +490,7 @@ def check_widening(request: dict[str, Any], current: dict[str, Any], updated: di
     return None
 
 
-def report(request: dict[str, Any]) -> dict[str, Any]:
+def report(request: Request) -> ResultObject:
     """The `policy` command: the mode in force, the validated goal policy, and what is spent."""
     stored = configured_policy(request)
     goal = goal_policy(request)
@@ -506,7 +509,7 @@ def report(request: dict[str, Any]) -> dict[str, Any]:
     return answer
 
 
-def doctor_report(request: dict[str, Any]) -> dict[str, Any]:
+def doctor_report(request: Request) -> ResultObject:
     """What `doctor` says about the policy. It reports a malformed policy and never raises for it."""
     stored = configured_policy(request)
     raw = stored.get(AUTONOMY_KEY, AUTONOMY_GUIDED) if isinstance(stored, dict) else AUTONOMY_GUIDED

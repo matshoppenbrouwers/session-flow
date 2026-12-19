@@ -7,6 +7,11 @@ versioned JSON response; nothing here reads the network or executes a record.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ._types import ErrorObject
+
 RECORD_FORMAT_VERSION = 1
 
 
@@ -15,11 +20,11 @@ class SessionFlowError(Exception):
 
     code = "internal"
 
-    def __init__(self, message: str, **detail):
+    def __init__(self, message: str, **detail: object):
         super().__init__(message)
-        self.detail = detail
+        self.detail: dict[str, object] = detail
 
-    def as_error(self) -> dict:
+    def as_error(self) -> ErrorObject:
         return {"code": self.code, "message": str(self), "detail": self.detail}
 
 
