@@ -31,10 +31,13 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from . import InvalidRequestError, records, store
 from . import assignment as assignments
+
+if TYPE_CHECKING:
+    from session_flow._types import JSONObject, JSONValue, Record, Request, ResultObject
 
 GIT_TIMEOUT = 120
 PATCH_ID_WALK_CAP = 500
@@ -164,11 +167,11 @@ def objects_directory(repository: Path) -> str:
     return str(path if path.is_absolute() else (repository / path).resolve())
 
 
-def check(name: str, outcome: str, reason: str, **extra: Any) -> dict[str, Any]:
+def check(name: str, outcome: str, reason: str, **extra: Any) -> ResultObject:
     return dict({"name": name, "outcome": outcome, "reason": reason}, **extra)
 
 
-def ancestor_check(repository: Path, revision: str, target: str) -> dict[str, Any]:
+def ancestor_check(repository: Path, revision: str, target: str) -> ResultObject:
     completed = run_source_git(repository, ["merge-base", "--is-ancestor", revision, target])
     if completed.returncode == 0:
         return check(ANCESTOR, MATCHED, "the revision is an ancestor of the target")
@@ -177,7 +180,7 @@ def ancestor_check(repository: Path, revision: str, target: str) -> dict[str, An
     return check(ANCESTOR, ERROR, first_line(completed.stderr) or "git merge-base failed")
 
 
-def no_added_changes_check(repository: Path, base: str, revision: str) -> dict[str, Any]:
+def no_added_changes_check(repository: Path, base: str, revision: str) -> ResultObject:
     completed = run_source_git(repository, ["diff", "--quiet", *DIFF_OPTIONS, base, revision])
     if completed.returncode == 0:
         return check(NO_ADDED_CHANGES, MATCHED, "the revision adds no changes to its merge base with the target")
@@ -190,7 +193,7 @@ def tree_of(repository: Path, commit: str) -> str | None:
     return git_value(repository, ["rev-parse", "--verify", "--quiet", commit + "^{tree}"])
 
 
-def merge_adds_nothing_check(repository: Path, revision: str, target: str, target_tree: str | None) -> dict[str, Any]:
+def merge_adds_nothing_check(repository: Path, revision: str, target: str, target_tree: str | None) -> ResultObject:
     """`git merge-tree --write-tree`, with every object it writes kept out of the repository."""
     scratch = tempfile.mkdtemp(prefix="session-flow-merge-tree-")
     try:
@@ -218,7 +221,7 @@ def patch_id(repository: Path, patch: str) -> str | None:
     return fields[0] if completed.returncode == 0 and fields else None
 
 
-def squash_patch_id_check(repository: Path, base: str, revision: str, target: str, cap: int) -> dict[str, Any]:
+def squash_patch_id_check(repository: Path, base: str, revision: str, target: str, cap: int) -> ResultObject:
     diff = run_source_git(repository, ["diff", *DIFF_OPTIONS, "--full-index", "--binary", base, revision])
     if diff.returncode != 0:
         return check(SQUASH_PATCH_ID, ERROR, first_line(diff.stderr) or "git diff failed")
@@ -253,11 +256,11 @@ def squash_patch_id_check(repository: Path, base: str, revision: str, target: st
     return check(SQUASH_PATCH_ID, NOT_MATCHED, "no target commit since the merge base carries the revision's diff", walk=walk)
 
 
-def run_ladder(repository: Path, revision: str, target: str, cap: int, version: tuple[int, int, int]) -> list[dict[str, Any]]:
+def run_ladder(repository: Path, revision: str, target: str, cap: int, version: tuple[int, int, int]) -> list[ResultObject]:
     """Every check tried, in order, up to and including the first that matched."""
-    tried: list[dict[str, Any]] = []
+    tried: list[ResultObject] = []
 
-    def done(entry: dict[str, Any]) -> bool:
+    def done(entry: ResultObject) -> bool:
         tried.append(entry)
         return entry["outcome"] == MATCHED
 
@@ -289,7 +292,7 @@ def run_ladder(repository: Path, revision: str, target: str, cap: int, version: 
     return tried
 
 
-def ladder_status(tried: list[dict[str, Any]]) -> str:
+def ladder_status(tried: list[ResultObject]) -> str:
     if tried and tried[-1]["outcome"] == MATCHED:
         return "integrated"
     if any(entry["outcome"] == UNKNOWN for entry in tried):
@@ -299,7 +302,7 @@ def ladder_status(tried: list[dict[str, Any]]) -> str:
 
 def check_integration(
     repository: Path | str, revision: str, target: str, cap: int = PATCH_ID_WALK_CAP
-) -> dict[str, Any]:
+) -> ResultObject:
     """Run the ladder for one revision against one target and describe the answer."""
     path = require_repository(repository)
     resolved_revision = resolve_commit(path, revision, "revision")
@@ -307,7 +310,7 @@ def check_integration(
     version = git_version()
     tried = run_ladder(path, resolved_revision, resolved_target, cap, version)
     status = ladder_status(tried)
-    answer: dict[str, Any] = {
+    answer: ResultObject = {
         "repository": str(path),
         "revision": resolved_revision,
         "revision_ref": revision,
@@ -328,26 +331,26 @@ def check_integration(
     return answer
 
 
-def recorded_revision(metadata: dict[str, Any]) -> str | None:
-    result: Any = metadata.get("result")
-    evidence: Any = result.get("evidence") if isinstance(result, dict) else None
-    revision: Any = evidence.get("revision") if isinstance(evidence, dict) else None
+def recorded_revision(metadata: JSONObject) -> str | None:
+    result = metadata.get("result")
+    evidence = result.get("evidence") if isinstance(result, dict) else None
+    revision = evidence.get("revision") if isinstance(evidence, dict) else None
     return revision if isinstance(revision, str) and revision else None
 
 
-def integrated(request: dict[str, Any]) -> dict[str, Any]:
+def integrated(request: Request) -> ResultObject:
     """The `integrated` command: explicit values from `--input`, or a task's assignment and result."""
-    payload: Any = request.get("input")
-    payload = {} if payload is None else payload
+    supplied: JSONValue = request.get("input")
+    payload: JSONValue = {} if supplied is None else supplied
     if not isinstance(payload, dict):
         raise InvalidRequestError("the `integrated` payload must be a JSON object")
     records.check_payload_keys(payload, "integrated", INTEGRATED_KEYS)
-    values: dict[str, Any] = {key: payload.get(key) for key in INTEGRATED_KEYS}
+    values: JSONObject = {key: payload.get(key) for key in INTEGRATED_KEYS}
     sources = {key: "payload" for key in INTEGRATED_KEYS if values[key] is not None}
     if request.get("seq"):
-        record: dict[str, Any] = records.read_record(records.resolve_record_path(request))
+        record: Record = records.read_record(records.resolve_record_path(request))
         records.check_namespace(record["identity"], request.get("namespace"))
-        metadata: dict[str, Any] = record["metadata"]
+        metadata = record["metadata"]
         assigned = assignments.read_assignment(metadata) or {}
         defaults = {
             "repository": (assigned.get("checkout"), "assignment"),
@@ -366,6 +369,10 @@ def integrated(request: dict[str, Any]) -> dict[str, Any]:
         )
     if not isinstance(values["repository"], str) or not os.path.isabs(values["repository"]):
         raise InvalidRequestError("`repository` must be an absolute path to a checkout", field="repository")
-    answer = check_integration(values["repository"], values["revision"], values["target"])
+    # `check_integration` resolves the revision and the target through `resolve_commit`, which
+    # refuses a value that is not a string.
+    answer = check_integration(
+        values["repository"], cast("str", values["revision"]), cast("str", values["target"])
+    )
     answer["sources"] = sources
     return answer

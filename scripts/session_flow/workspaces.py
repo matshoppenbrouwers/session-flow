@@ -16,11 +16,25 @@ from __future__ import annotations
 import os
 import shlex
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from . import InvalidRequestError, claims, records, store
 from . import assignment as assignments
 from .integration import check_integration, first_line, git_value, recorded_revision, run_source_git
+
+if TYPE_CHECKING:
+    from typing import TypedDict
+
+    from session_flow._types import Assignment, Identity, JSONObject, JSONValue, Request, ResultObject
+
+    class AssignedRecord(TypedDict):
+        """A record with a valid assignment, as `assigned_records` joins it."""
+
+        record: str
+        identity: Identity
+        metadata: JSONObject
+        assignment: Assignment
+        claim: JSONObject | None
 
 WORKSPACES_KEYS = frozenset({"repositories", "target"})
 RETIRE_KEYS = frozenset({"checkout", "target", "actor", "dry_run"})
@@ -46,18 +60,18 @@ UNKNOWN = "unknown"
 # Reading the work root
 
 
-def payload_of(request: dict[str, Any], command: str, valid: frozenset[str]) -> dict[str, Any]:
-    payload = request.get("input")
-    payload = {} if payload is None else payload
+def payload_of(request: Request, command: str, valid: frozenset[str]) -> JSONObject:
+    supplied: JSONValue = request.get("input")
+    payload: JSONValue = {} if supplied is None else supplied
     if not isinstance(payload, dict):
         raise InvalidRequestError(f"the `{command}` payload must be a JSON object")
     records.check_payload_keys(payload, command, valid)
     return payload
 
 
-def assigned_records(work_root: Path) -> list[dict[str, Any]]:
+def assigned_records(work_root: Path) -> list[AssignedRecord]:
     """Every record carrying a valid assignment, with its name, metadata and live claim."""
-    found: list[dict[str, Any]] = []
+    found: list[AssignedRecord] = []
     for path in store.stored_record_paths(work_root):
         record = records.read_record(path)
         assigned = assignments.read_assignment(record["metadata"])
@@ -80,12 +94,12 @@ def unstructured_records(work_root: Path) -> list[str]:
     return list(report["assignments"]["unstructured"])
 
 
-def naming(entries: list[dict[str, Any]], checkout: str) -> list[dict[str, Any]]:
+def naming(entries: list[AssignedRecord], checkout: str) -> list[AssignedRecord]:
     """The records whose assignment names one checkout."""
     return [entry for entry in entries if assignments.same_path(entry["assignment"]["checkout"], checkout)]
 
 
-def chosen(entries: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, list[str]]:
+def chosen(entries: list[AssignedRecord]) -> tuple[AssignedRecord | None, list[str]]:
     """The record a checkout belongs to: the one with a live claim, else the latest assignment."""
     if not entries:
         return None, []
@@ -98,10 +112,10 @@ def chosen(entries: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, list[s
 # Reading Git
 
 
-def parse_worktrees(text: str) -> list[dict[str, Any]]:
+def parse_worktrees(text: str) -> list[ResultObject]:
     """`git worktree list --porcelain` as one dict per worktree; the first is the primary."""
-    worktrees: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
+    worktrees: list[ResultObject] = []
+    current: ResultObject | None = None
     for line in text.splitlines():
         if not line:
             current = None
@@ -126,7 +140,7 @@ def parse_worktrees(text: str) -> list[dict[str, Any]]:
     return worktrees
 
 
-def list_worktrees(repository: str) -> list[dict[str, Any]]:
+def list_worktrees(repository: str) -> list[ResultObject]:
     completed = run_source_git(repository, ["worktree", "list", "--porcelain"])
     if completed.returncode != 0:
         raise InvalidRequestError(
@@ -194,7 +208,7 @@ def inside(path: str, directory: str) -> bool:
     return child != parent and child.startswith(parent.rstrip(os.sep) + os.sep)
 
 
-def integration_answer(repository: str, revision: str | None, target: str | None) -> dict[str, Any] | None:
+def integration_answer(repository: str, revision: str | None, target: str | None) -> ResultObject | None:
     if not revision or not target:
         return None
     try:
@@ -207,14 +221,14 @@ def integration_answer(repository: str, revision: str | None, target: str | None
 
 
 def describe_worktree(
-    worktree: dict[str, Any], entries: list[dict[str, Any]], target_override: str | None, work_root: Path,
+    worktree: ResultObject, entries: list[AssignedRecord], target_override: str | None, work_root: Path,
     project_root: str,
-) -> dict[str, Any]:
+) -> ResultObject:
     path = worktree["path"]
     record, others = chosen(naming(entries, path))
     assigned = record["assignment"] if record else None
     target = target_override or (assigned["target"] if assigned else None)
-    described: dict[str, Any] = dict(worktree)
+    described: ResultObject = dict(worktree)
     described.update({"record": record["record"] if record else None, "other_records": others})
     dirty: bool | None = None
     if not worktree["bare"] and os.path.isdir(path):
@@ -252,19 +266,20 @@ def describe_worktree(
     return described
 
 
-def workspaces(request: dict[str, Any]) -> dict[str, Any]:
+def workspaces(request: Request) -> ResultObject:
     """The `workspaces` command: every worktree of the assigned repositories, joined with the records."""
     payload = payload_of(request, "workspaces", WORKSPACES_KEYS)
-    extra = payload.get("repositories", [])
-    if not isinstance(extra, list) or any(not isinstance(path, str) or not os.path.isabs(path) for path in extra):
+    supplied = payload.get("repositories", [])
+    if not isinstance(supplied, list) or any(not isinstance(path, str) or not os.path.isabs(path) for path in supplied):
         raise InvalidRequestError("`repositories` must be a list of absolute paths", field="repositories")
+    extra = cast("list[str]", supplied)  # every entry was checked to be an absolute path string
     target_override = payload.get("target")
     if target_override is not None and (not isinstance(target_override, str) or not store.REVISION_RE.match(target_override)):
         raise InvalidRequestError("`target` must be a branch or ref name that does not start with `-`", field="target")
     work_root = store.resolved_work_root(request)
     entries = assigned_records(work_root)
     groups: dict[str, str] = {}
-    missing: list[dict[str, Any]] = []
+    missing: list[ResultObject] = []
     for entry in entries:
         checkout = entry["assignment"]["checkout"]
         located = common_dir(checkout)
@@ -277,7 +292,7 @@ def workspaces(request: dict[str, Any]) -> dict[str, Any]:
         if located is None:
             raise InvalidRequestError(f"{path} is not a Git checkout", repository=path)
         groups.setdefault(located, path)
-    repositories: list[dict[str, Any]] = []
+    repositories: list[ResultObject] = []
     listed_paths: list[str] = []
     for located, path in sorted(groups.items()):
         try:
@@ -313,11 +328,11 @@ def workspaces(request: dict[str, Any]) -> dict[str, Any]:
 # Retirement
 
 
-def gate(name: str, verdict: str, reason: str, **extra: Any) -> dict[str, Any]:
+def gate(name: str, verdict: str, reason: str, **extra: Any) -> ResultObject:
     return dict({"name": name, "verdict": verdict, "reason": reason}, **extra)
 
 
-def integrated_gate(answer: dict[str, Any] | None, revision: str | None) -> dict[str, Any]:
+def integrated_gate(answer: ResultObject | None, revision: str | None) -> ResultObject:
     if revision is None:
         return gate("integrated", REFUSE, "no passed result records a revision for this workspace")
     if answer is None:
@@ -332,7 +347,7 @@ def integrated_gate(answer: dict[str, Any] | None, revision: str | None) -> dict
     return gate("integrated", REFUSE, "the recorded revision is not in the target", skipped=answer.get("skipped", []))
 
 
-def unchanged_gate(checkout: str, branch: str | None, revision: str | None) -> dict[str, Any]:
+def unchanged_gate(checkout: str, branch: str | None, revision: str | None) -> ResultObject:
     if revision is None or not assignments.SHA_RE.match(revision):
         return gate("unchanged", REFUSE, "no full commit SHA is recorded as the result revision")
     revision = revision.lower()
@@ -350,7 +365,7 @@ def unchanged_gate(checkout: str, branch: str | None, revision: str | None) -> d
     return gate("unchanged", PASS, f"the branch and HEAD still equal the recorded revision {revision}")
 
 
-def clean_gate(checkout: str) -> dict[str, Any]:
+def clean_gate(checkout: str) -> ResultObject:
     if not os.path.isdir(checkout):
         return gate("clean", REFUSE, f"the checkout {checkout} does not exist")
     status = status_entries(checkout)
@@ -370,9 +385,9 @@ def clean_gate(checkout: str) -> dict[str, Any]:
 
 
 def protected_gate(
-    checkout: str, worktree: dict[str, Any] | None, worktrees: list[dict[str, Any]], target: str | None,
+    checkout: str, worktree: ResultObject | None, worktrees: list[ResultObject], target: str | None,
     project_root: str, work_root: Path,
-) -> dict[str, Any]:
+) -> ResultObject:
     if worktree is None:
         return gate("not-protected", REFUSE, f"{checkout} is not a worktree of its repository")
     reasons: list[str] = []
@@ -395,8 +410,8 @@ def protected_gate(
     return gate("not-protected", PASS, "not the primary checkout, not locked, and holds nothing else")
 
 
-def live_claim_gate(record: dict[str, Any] | None, checkout: str, actor: str | None, work_root: Path,
-                    entries: list[dict[str, Any]]) -> dict[str, Any]:
+def live_claim_gate(record: AssignedRecord | None, checkout: str, actor: str | None, work_root: Path,
+                    entries: list[AssignedRecord]) -> ResultObject:
     own = record["record"] if record else None
     forms = sorted({store.normalized_scope(checkout), store.normalized_scope(os.path.realpath(checkout))})
     holders: list[str] = []
@@ -419,7 +434,7 @@ def live_claim_gate(record: dict[str, Any] | None, checkout: str, actor: str | N
     return gate("no-live-claim", PASS, "no live claim of another actor covers the checkout")
 
 
-def recorded_gate(answer: dict[str, Any] | None, assigned: dict[str, Any] | None) -> dict[str, Any]:
+def recorded_gate(answer: ResultObject | None, assigned: Assignment | None) -> ResultObject:
     if answer is None or answer.get("status") != "integrated":
         return gate("recorded", UNKNOWN, "integration is not established, so the mapping cannot be judged")
     if answer["matched"] in NOT_NEEDED_MATCHES:
@@ -435,21 +450,21 @@ def recorded_gate(answer: dict[str, Any] | None, assigned: dict[str, Any] | None
     return gate("recorded", PASS, "the canonical result mapping is recorded", mapped=mapped)
 
 
-def command(argv: list[str]) -> dict[str, Any]:
+def command(argv: list[str]) -> ResultObject:
     return {"argv": argv, "display": " ".join(shlex.quote(part) for part in argv)}
 
 
 def evaluate_retirement(
-    record: dict[str, Any] | None, checkout: str, target: str | None, actor: str | None, work_root: Path,
-    project_root: str, answer: dict[str, Any] | None = None, entries: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
+    record: AssignedRecord | None, checkout: str, target: str | None, actor: str | None, work_root: Path,
+    project_root: str, answer: ResultObject | None = None, entries: list[AssignedRecord] | None = None,
+) -> ResultObject:
     assigned = record["assignment"] if record else None
     revision = recorded_revision(record["metadata"]) if record else None
     result = record["metadata"].get("result") if record else None
     if isinstance(result, dict) and result.get("outcome") != "passed":
         revision = None
-    worktrees: list[dict[str, Any]] = []
-    worktree: dict[str, Any] | None = None
+    worktrees: list[ResultObject] = []
+    worktree: ResultObject | None = None
     if os.path.isdir(checkout):
         try:
             worktrees = list_worktrees(checkout)
@@ -469,7 +484,7 @@ def evaluate_retirement(
     ]
     verdicts = {entry["verdict"] for entry in gates}
     verdict = "refuse" if REFUSE in verdicts else ("unknown" if UNKNOWN in verdicts else "ready")
-    commands: list[dict[str, Any]] = []
+    commands: list[ResultObject] = []
     if verdict == "ready" and worktrees and branch and revision:
         primary = worktrees[0]["path"]
         commands = [
@@ -491,7 +506,7 @@ def evaluate_retirement(
     }
 
 
-def refuse_execution(payload: dict[str, Any]) -> None:
+def refuse_execution(payload: JSONObject) -> None:
     """Anything that asks `retire` to act is refused before anything is read."""
     asked = [key for key in EXECUTING_KEYS if key in payload]
     if "dry_run" in payload and payload["dry_run"] is not True:
@@ -505,7 +520,7 @@ def refuse_execution(payload: dict[str, Any]) -> None:
         )
 
 
-def retire(request: dict[str, Any]) -> dict[str, Any]:
+def retire(request: Request) -> ResultObject:
     """The `retire` command: a dry-run report of the retirement gates for one source workspace."""
     payload = request.get("input")
     if isinstance(payload, dict):
@@ -519,7 +534,7 @@ def retire(request: dict[str, Any]) -> dict[str, Any]:
         raise InvalidRequestError("`target` must be a branch or ref name that does not start with `-`", field="target")
     work_root = store.resolved_work_root(request)
     entries = assigned_records(work_root)
-    record: dict[str, Any] | None = None
+    record: AssignedRecord | None = None
     if request.get("seq"):
         path = records.resolve_record_path(request)
         stored = records.read_record(path)
