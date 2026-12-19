@@ -38,7 +38,7 @@ from session_flow import (
     StaleRevisionError,
     UnsupportedFormatError,
 )
-from session_flow import allocation, policy, records
+from session_flow import allocation, assignment, policy, records
 
 STATE_DIRECTORY = ".state"
 LOCK_DIRECTORY = "lock"
@@ -782,7 +782,12 @@ def transition_patch(current: dict, patch):
     if not isinstance(patch, dict):
         return patch
     records.check_metadata_patch(current["metadata"], patch)
-    return {key: value for key, value in patch.items() if key not in records.GUARDED_METADATA}
+    assignment.check_transition_patch(current["metadata"], patch)
+    return {
+        key: value
+        for key, value in patch.items()
+        if key not in records.GUARDED_METADATA and key != assignment.ASSIGNMENT_FIELD
+    }
 
 
 def moves_to_done(patch) -> bool:
@@ -2571,6 +2576,7 @@ def work_root_report(request: dict) -> dict:
         journal_report(work_root),
         versioning_report(work_root),
         allocation_report(work_root),
+        assignment.assignment_report(stored_record_paths(work_root), records.read_record, records.record_name),
     )
     for section in sections:
         limitations.extend(section.pop("limitations", []))

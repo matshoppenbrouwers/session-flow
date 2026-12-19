@@ -92,7 +92,7 @@ A successful `claim` on an `accepted` record also moves it to `active`. Do not s
 ## Step 4: Execute the Claimed Unit
 
 Before source edits, follow [Start or resume a source workspace](../../references/git-workflow.md#start-or-resume-a-source-workspace).
-Record the assignment through `revise` and execute in the assigned checkout, retaining the canonical
+Record the structured `assignment` through `revise` and execute in the assigned checkout, retaining the canonical
 runtime project root for record commands. Resume preserves existing work and verifies its identity.
 When using a separately authored oracle, follow [Materialize acceptance tests in the assigned workspace](../../references/git-workflow.md#materialize-acceptance-tests-in-the-assigned-workspace)
 before execution; verify its identity and that the test command inspects this source checkout.

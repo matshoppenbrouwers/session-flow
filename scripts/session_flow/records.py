@@ -39,6 +39,7 @@ from session_flow import (
     StaleRevisionError,
     UnsupportedFormatError,
 )
+from session_flow import assignment
 
 META_REGION = "meta"
 SCOPE_REGION = "scope"
@@ -340,13 +341,17 @@ RUNTIME_METADATA = {
     ACCEPTANCE_KEY: "acceptance is written by `accept`; accept the record instead of editing it",
     SCOPE_CHECKS_KEY: "scope_checks are written by `accept` and the same-meaning decision; use `accept` instead of editing them",
     "revision": "revision is advanced by the runtime on every write and cannot be set",
+    assignment.HISTORY_FIELD: "assignment_history is kept by the runtime when `revise` replaces an "
+    "assignment; send `assignment` instead of editing it",
 }
 HELPER_OWNED_METADATA = {
     "claim": "claim is written by the `claim` command; use `claim` instead of editing it",
     "result": "result is written by the `record-result` command; use `record-result` instead of editing it",
     "corrections": "corrections only grow through the `correction` key; send `correction` instead of rewriting the list",
 }
-CAPTURE_RESERVED_METADATA = RESERVED_METADATA + ("task", "claim", "result", EVIDENCE_KEY, "corrections")
+CAPTURE_RESERVED_METADATA = RESERVED_METADATA + (
+    "task", "claim", "result", EVIDENCE_KEY, "corrections", assignment.ASSIGNMENT_FIELD, assignment.HISTORY_FIELD
+)
 PROVENANCE_SOURCES = ("auto", "provenance", "[auto]")
 POLICY_AUTHORITY_SOURCE = "continuation-policy"
 
@@ -1170,6 +1175,7 @@ def apply_revision_edits(current: dict, payload: dict) -> dict:
     check_metadata_patch(current["metadata"], edits)
     metadata = dict(current["metadata"])
     metadata.update({key: value for key, value in edits.items() if key not in GUARDED_METADATA})
+    assignment.revised_metadata(current["metadata"], edits, metadata)
     if "lifecycle" in edits:
         metadata["lifecycle"] = check_lifecycle_change(
             lifecycle_of(current), edits["lifecycle"], payload.get("correction")
