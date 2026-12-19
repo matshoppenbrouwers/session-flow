@@ -41,7 +41,7 @@ from session_flow import (  # noqa: E402
     records,
     store,
 )
-from session_flow._types import Record, Request  # noqa: E402
+from session_flow._types import Identity, JSONObject, Record, Request  # noqa: E402
 
 GIT_AVAILABLE = shutil.which("git") is not None
 NEEDS_GIT = "git is required to version the work root"
@@ -210,12 +210,12 @@ class OperationIdTest(unittest.TestCase):
     def test_a_missing_operation_gets_a_fresh_generated_id(self):
         first = store.with_operation_id({"seq": "SEQ-001"})
         second = store.with_operation_id({"seq": "SEQ-001"})
-        self.assertRegex(first["operation"], r"^op-[0-9a-f-]{36}$")
+        self.assertRegex(cast("str", first["operation"]), r"^op-[0-9a-f-]{36}$")
         self.assertNotEqual(first["operation"], second["operation"])
 
     def test_a_supplied_operation_is_kept(self):
         document = {"operation": "op-kept"}
-        self.assertIs(document, store.with_operation_id(document))
+        self.assertIs(document, store.with_operation_id(cast("JSONObject", document)))
 
 
 class RootLockTest(StoreCase):
@@ -261,8 +261,8 @@ class RootLockTest(StoreCase):
         with self.assertRaises(RootBusyError):
             store.acquire_lock(self.root, "session-next")
         ownership = store.acquire_lock(self.root, "session-next", {"reason": "owner process is gone"})
-        self.assertEqual(held["token"], ownership["took_over_from"]["token"])
-        self.assertEqual(ownership["token"], read_owner(self.root)["token"])
+        self.assertEqual(held["token"], cast("Any", ownership["took_over_from"])["token"])
+        self.assertEqual(ownership["token"], cast("Any", read_owner(self.root))["token"])
 
     def test_an_unrecorded_owner_can_be_taken_over(self):
         store.lock_directory(self.root).mkdir(parents=True)
@@ -311,7 +311,7 @@ class ReservationTest(StoreCase):
         self.assertEqual("SEQ-003", first)
         self.assertFalse((self.root / "seq-003").exists())
         self.assertEqual("SEQ-004", store.reserve_item_id(self.root, "op-next-0003"))
-        entries = {entry["seq"]: entry for entry in store.read_tombstones(self.root)["entries"]}
+        entries = {entry["seq"]: entry for entry in cast("Any", store.read_tombstones(self.root)["entries"])}
         self.assertEqual("op-crash-0002", entries["SEQ-003"]["operation"])
         self.assertEqual({"SEQ-001", "SEQ-002", "SEQ-003", "SEQ-004"}, store.taken_ids(self.root))
 
@@ -413,7 +413,7 @@ class TransitionTest(StoreCase):
         self.assertEqual(1, metadata["revision"])
         self.assertEqual(NAMESPACE, metadata["namespace"])
         self.assertEqual("captured", metadata["lifecycle"])
-        reserved = [entry["seq"] for entry in store.read_tombstones(self.root)["entries"]]
+        reserved = [entry["seq"] for entry in cast("Any", store.read_tombstones(self.root)["entries"])]
         self.assertIn("SEQ-003", reserved)
 
     def test_a_change_without_an_expected_revision_is_refused(self):
@@ -832,7 +832,7 @@ class CompletionGateTest(StoreCase):
         self.seed_claim(task="A1")
         self.patch_record({"lifecycle": "active"}, task="A1")
         self.seed_gate_inputs(task="A1")
-        self.assertEqual([], records.open_tasks(self.root, {"seq": "SEQ-001", "task": "A1"}))
+        self.assertEqual([], records.open_tasks(self.root, cast("Identity", {"seq": "SEQ-001", "task": "A1"})))
         completed, _ = self.run_cli("transition", self.complete(task="A1"))
         self.assertEqual(0, completed.returncode, completed.stderr)
         self.assertEqual("done", self.record_metadata(task="A1")["lifecycle"])

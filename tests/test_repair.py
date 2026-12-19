@@ -135,7 +135,7 @@ class RepairRun(unittest.TestCase):
         return sorted(path.name for path in self.work.glob("seq-*"))
 
     def retired(self):
-        return {entry["seq"]: entry["state"] for entry in store.read_tombstones(self.work)["entries"]}
+        return {entry["seq"]: entry["state"] for entry in cast("Any", store.read_tombstones(self.work)["entries"])}
 
 
 class LegacyRepair(RepairRun):

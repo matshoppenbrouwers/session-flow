@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest import mock
 
 import test_store as fixtures
@@ -116,7 +117,7 @@ class RegistryAllocationTest(ClonesCase):
             [{"seq": "SEQ-003", "remote": "origin", "ref": REGISTRY_REF, "commit": tip, "attempts": 1}],
             result["allocation"],
         )
-        entries = store.read_tombstones(self.work_root(self.first))["entries"]
+        entries = cast("Any", store.read_tombstones(self.work_root(self.first))["entries"])
         self.assertEqual(tip, entries[-1]["registry"]["commit"])
         self.assertIn("op-capture-0001", checked_git(self.origin, "log", "-1", "--format=%B", REGISTRY_REF))
 
@@ -331,7 +332,7 @@ class RegistryUnavailableTest(ClonesCase):
         binding = {"remote": "origin", "ref": "refs/heads/session-flow/other"}
         allocation.register(self.work_root(self.project), OTHER_NAMESPACE, binding, 7)
         work_root = self.work_root(self.first)
-        namespace = dict(store.read_namespace(work_root), allocation=binding)
+        namespace = cast("Any", dict(store.read_namespace(work_root), allocation=binding))
         with self.assertRaises(InvalidIdentityError) as raised:
             store.reserve_item_id(work_root, "op-foreign-0001", namespace)
         self.assertIn(OTHER_NAMESPACE, str(raised.exception))
