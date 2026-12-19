@@ -143,7 +143,8 @@ def stage_source(destination: Path) -> Path:
 
 
 def source_package_files() -> list[str]:
-    modules = (REPO_ROOT / "scripts" / "session_flow").rglob("*.py")
+    package = REPO_ROOT / "scripts" / "session_flow"
+    modules = list(package.rglob("*.py")) + list((package / "assets").glob("*"))
     return [ENTRYPOINT] + sorted(str(path.relative_to(REPO_ROOT)) for path in modules)
 
 
@@ -502,6 +503,21 @@ class InstalledLayoutTest(unittest.TestCase):
         self.assertTrue(run["transition"]["result"]["commit"]["committed"])
         self.assertEqual(CORE_ITEM, run["select"]["result"]["candidate"]["seq"])
         self.assertIn(CORE_ITEM, run["sequence"])
+
+    def test_every_layout_writes_the_same_board(self):
+        """The board's template ships as package data, so an installed copy renders it too."""
+        pages = {}
+        for layout, entrypoint in self.entrypoints.items():
+            project = self.root / layout / "project"
+            environment = self.plugin_environment if layout == "native-plugin" else None
+            answer = invoke(entrypoint, project, "render", "--html", environment=environment)
+            with self.subTest(layout=layout):
+                self.assertTrue(answer["ok"], answer)
+                self.assertTrue(answer["result"]["board"]["written"], answer["result"]["board"])
+            pages[layout] = (project / "_devdocs" / "board.html").read_bytes()
+        for layout in INSTALLED_ROUTES:
+            with self.subTest(layout=layout):
+                self.assertEqual(pages["source"], pages[layout])
 
     def test_every_path_under_test_contains_a_space(self):
         for layout in INSTALLED_ROUTES:

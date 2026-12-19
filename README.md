@@ -196,6 +196,8 @@ The **sequence** at `_devdocs/SEQUENCE.md` is the backlog you read: one line per
 - [ ] SEQ-009 P3 [auto]: Retry failed webhook deliveries → work/seq-009/tasks/_index.md
 ```
 
+For a visual view, `render --html` writes `_devdocs/board.html` beside the sequence: a self-contained, read-only page with a board per lifecycle and a Parked section, a filterable list, search, light and dark themes, and an item detail that shows tasks, claims, evidence and the delivery receipt, with the next command ready to copy. It opens from disk and makes no network request. Set `paths.board` to have every write refresh it, and git-ignore it, since it changes with every write. See [Runtime Integration](references/runtime-integration.md), The backlog board.
+
 **The sequence is generated output, not a file you edit.** Change its underlying work item through the plugin. Editing the sequence does not update stored records, and a later render replaces those edits. `/session-repair` reports a hand-edited sequence as drift before applying repairs. The line grammar is in [references/sequence-grammar.md](references/sequence-grammar.md).
 
 Import still reads `[DEFERRED]` in a pre-import sequence. Generated sequences list deferred items under Parked and omit cancelled ones; read a cancelled item's lifecycle with `show`. No `SEQ-NNN` is ever reused: the runtime reserves new identities under the work-root lock, against stored items, the tombstone index and the items on every other fetched branch.
@@ -212,6 +214,7 @@ When an item needs a breakdown, each task is a self-contained prompt with files,
 | Implement the next item | `/session-next` - or just say "implement the next task" |
 | Prepare raw one-liners | `/session-groom` - researches and records verified breakdowns |
 | See current work without starting it | `/session-status` - refreshes generated views and reports status without changing work records |
+| See the backlog at a glance | `session-flow.py render --html` - writes a read-only board and list view, `_devdocs/board.html`, to open in a browser |
 
 ### What the Runtime Enforces
 
@@ -311,7 +314,7 @@ session-flow adapts to your project via `.session-flow.json` (created by `/sessi
 }
 ```
 
-`paths.work` is where the runtime stores work items and `paths.sequence` is the generated view of them; every session-flow command resolves both from this file through `--project-root`. A repository that adopted session-flow before 2.0.0 also keeps `todo` and `tasks` keys pointing at its archived files, so links into them still resolve - nothing new is written there.
+`paths.work` is where the runtime stores work items and `paths.sequence` is the generated view of them; every session-flow command resolves both from this file through `--project-root`. `paths.board` is optional: when set, the runtime rewrites the HTML backlog board at that path after every write, and it is never committed. A repository that adopted session-flow before 2.0.0 also keeps `todo` and `tasks` keys pointing at its archived files, so links into them still resolve - nothing new is written there.
 
 `paths.direction` points `/session-gatekeeper` at your product-direction doc. It defaults to a `PRD.md` inside the docs root (e.g. `_devdocs/PRD.md`) - let `/session-init` scaffold it, or set this to an existing PRD/vision file anywhere in the repo.
 

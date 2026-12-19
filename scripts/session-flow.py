@@ -115,6 +115,9 @@ def build_parser():
     parser.add_argument("--seq", help="work-item identity, SEQ-NNN")
     parser.add_argument("--task", help="task identity within the work item, such as A1")
     parser.add_argument("--input", help="path to the JSON payload for a mutation")
+    parser.add_argument(
+        "--html", action="store_true", help="render only: also write the read-only HTML backlog board"
+    )
     return parser
 
 
@@ -179,6 +182,14 @@ def configured_path(project_root, config, key, default):
     return os.path.abspath(os.path.join(project_root, value))
 
 
+def configured_board(project_root, config):
+    """The configured board path, or None: the board is regenerated on every write only on opt-in."""
+    paths = config.get("paths") if isinstance(config.get("paths"), dict) else {}
+    if not isinstance(paths.get("board"), str):
+        return None
+    return os.path.abspath(os.path.join(project_root, paths["board"]))
+
+
 def build_request(args):
     project_root = os.path.abspath(args.project_root)
     config = load_config(project_root)
@@ -189,6 +200,8 @@ def build_request(args):
         "project_root": project_root,
         "work_root": configured_path(project_root, config, "work", DEFAULT_WORK_ROOT),
         "sequence_path": configured_path(project_root, config, "sequence", DEFAULT_SEQUENCE),
+        "board_path": configured_board(project_root, config),
+        "html": args.html,
         "namespace": args.namespace,
         "seq": args.seq,
         "task": args.task,
@@ -274,6 +287,13 @@ def run(request):
         from session_flow import schema
 
         return schema.describe(request.get("name"))
+    if request.get("html") and command != "render":
+        from session_flow import InvalidRequestError
+
+        raise InvalidRequestError(
+            "--html applies to render only; run `render --html` to write the backlog board",
+            command=command,
+        )
     target = DISPATCH[command]
     handler = resolve_handler(target)
     if handler is None:
