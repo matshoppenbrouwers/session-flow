@@ -1,8 +1,9 @@
 # Workspace awareness
 
-The runtime records where each task's source work happens and can answer read-only
-questions about it: which claims are live (`claims`) and whether a tested commit landed in the
-target (`integrated`). None of these commands writes a record, a ref, the index or
+The runtime records where each task's source work happens and can answer four read-only
+questions about it: which claims are live (`claims`), which worktrees exist and who holds them
+(`workspaces`), whether a tested commit landed in the target (`integrated`), and whether a source
+workspace may be retired (`retire`). None of these commands writes a record, a ref, the index or
 the configuration, fetches, or runs a shell. They support the procedure in
 [Task workspaces and Git handoff](git-workflow.md); they do not replace its authority rules.
 Invoke them as described in [Runtime integration](runtime-integration.md): values the commands
@@ -125,6 +126,57 @@ false negative, which only ever makes a caller refuse.
 
 Known limit: patch-id matching finds a whole-branch squash, not cherry-picks of single commits.
 
+## `workspaces`
+
+`workspaces` lists the worktrees of every repository an assignment names (`git worktree list
+--porcelain`), plus any repository in the payload's `repositories` list, and joins each with the
+record whose `assignment.checkout` names it. When several records name one checkout, the one with
+a live claim wins, then the latest assignment; the rest are in `other_records`. Per worktree it
+reports the `branch`, `head`, `dirty` state (untracked files count, ignored ones do not),
+`ahead` and `behind` against the target (from the payload's `target` or the assignment), the
+`claim_holder`, `result_revision`, `head_matches_result`, the integration answer, and `flags`:
+
+- `unassigned`: a linked worktree no record names.
+- `head-moved-after-result`: HEAD differs from the recorded result revision.
+- `branch-mismatch`: the checked-out branch differs from `assignment.branch`.
+- `integrated`: the recorded revision is in the target.
+- `ready-to-retire`: every `retire` gate passes.
+
+`missing` lists assignments without a worktree (flag `assignment-without-worktree`), and
+`unstructured` the claimed task records whose assignment is only a body note.
+
+## `retire`
+
+`retire` is a dry run that reports, for one source workspace, a verdict per gate. Name the task
+with `--seq`/`--task`, or send `checkout` in the payload; `target` overrides the assignment's
+target, and `actor` names who would retire it, whose own claims do not count.
+
+| Gate | Passes when |
+|------|-------------|
+| `integrated` | The passed result's `result.evidence.revision` is in the target, by `integrated`. |
+| `unchanged` | The branch and the checkout's HEAD still equal that full SHA. A branch advanced after `record-result` refuses. |
+| `clean` | No staged, unstaged or untracked files, and no merge, rebase, cherry-pick or revert in progress. |
+| `not-protected` | The checkout is not the primary checkout, not bare, not locked, holds no other worktree and neither the runtime project root nor the work root, and its branch is not the target's branch. |
+| `no-live-claim` | No live claim of another actor covers the checkout or a path inside it, no other record with a live claim is assigned to it, and the task's own claim is not live. |
+| `recorded` | Integration was by `same-commit` or `ancestor`, or `assignment.integrated_as` records the mapping and names the commit a squash landed as. |
+
+`verdict` is `ready` when every gate passes, `refuse` when one refuses, and `unknown` otherwise.
+Only a `ready` report lists `commands`, each with `argv` and a shell-quoted `display`:
+
+```sh
+git -C <primary checkout> worktree remove <checkout>
+git -C <primary checkout> update-ref -d refs/heads/<branch> <recorded-sha>
+```
+
+The second is a compare-and-swap: Git deletes the branch only if it still points at the recorded
+SHA, so a branch that moved between the report and the deletion is kept.
+
+The runtime never removes anything. Every report carries `dry_run: true`, `executes: false` and
+an `authority` sentence saying the report grants none. A payload with `dry_run` other than
+`true`, or any of `execute`, `apply`, `force`, `remove` or `delete`, is refused as
+`invalid-request` before anything is read. The holder runs the commands as a separate step under
+its own cleanup authority and the existing claim rules.
+
 ## Design decisions
 
 - **The record format stays at 1.** `assignment` and `assignment_history` are optional metadata.
@@ -147,5 +199,6 @@ Known limit: patch-id matching finds a whole-branch squash, not cherry-picks of 
   terminals and agents alike. It fails towards warning: unset, it counts every claim.
 - **One overlap rule.** `claims`, the hook and the `retire` gate use the live-claim test and path
   comparison that `claim` enforces, from the same code.
-- The ladder follows worktrunk's integration checks (MIT OR Apache-2.0). Only the ideas are used;
+- The ladder follows worktrunk's integration checks, the status columns its `wt list`, and the
+  gates and compare-and-swap deletion its `remove` (MIT OR Apache-2.0). Only the ideas are used;
   no code is copied.

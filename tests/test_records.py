@@ -48,6 +48,8 @@ COMMAND_FAMILIES = frozenset(
         "restore",
         "integrated",
         "claims",
+        "workspaces",
+        "retire",
     }
 )
 TAXONOMY = frozenset(

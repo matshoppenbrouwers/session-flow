@@ -52,6 +52,8 @@ DISPATCH = {
     "restore": "session_flow.store:restore",
     "integrated": "session_flow.integration:integrated",
     "claims": "session_flow.claims:claims",
+    "workspaces": "session_flow.workspaces:workspaces",
+    "retire": "session_flow.workspaces:retire",
 }
 STORAGE_REPORT_HOOK = "session_flow.store:work_root_report"
 CONTINUATION_REPORT_HOOK = "session_flow.policy:doctor_report"

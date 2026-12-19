@@ -206,6 +206,8 @@ hand.
 | `restore` | Check the work root out from that remote. |
 | `integrated` | Check whether a tested revision landed in a target branch, by a ladder of read-only Git checks. Never fetches or mutates. |
 | `claims` | List the live claims, or check paths against other actors' live claims with the `claim` overlap rule. Never mutates. |
+| `workspaces` | List the worktrees of the assigned repositories, joined with their records, claims and results. Never mutates. |
+| `retire` | Dry-run report of the retirement gates for one source workspace, with the commands an authorised holder would run. Never removes anything. |
 
 ### Payloads: `schema`
 
@@ -309,7 +311,7 @@ are not observable here. A quoted approval is stored as sent: the runtime cannot
 
 In a `revise` metadata edit and in a `transition` change to an existing record, three fields belong to their own commands. `claim` and `result` are written only by `claim` and `record-result`, and `corrections` only grows through the `correction` key. A value that differs from the stored one is refused as `invalid-request`, and the message names the command to use. Sending the stored value unchanged is allowed, so a payload built from `show`'s `metadata` still works. The top-level `evidence` view in `show` adds an `applies` key per entry, so it cannot be sent back as `metadata.evidence`.
 
-`assignment` is written only through a `revise` metadata edit, which validates it and keeps a replaced value in `assignment_history`; a `transition` that changes `assignment`, and any edit that changes `assignment_history`, is refused as `invalid-request`. [Workspace awareness](workspace-awareness.md) has the field rules.
+`assignment` is written only through a `revise` metadata edit, which validates it and keeps a replaced value in `assignment_history`; a `transition` that changes `assignment`, and any edit that changes `assignment_history`, is refused as `invalid-request`. [Workspace awareness](workspace-awareness.md) has the field rules and the four read-only commands that read it: `claims`, `integrated`, `workspaces` and `retire`. They take their values from `--seq`/`--task` and the `--input` payload.
 
 `evidence` is append-only in `revise` and `transition`: the stored entries must come first, unchanged and in order, with new entries after them. Removing, editing or reordering an entry, or sending `null`, is refused as `invalid-request`.
 

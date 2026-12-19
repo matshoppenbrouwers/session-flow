@@ -114,7 +114,9 @@ delivery remains pending. A failed, unchecked or uncommitted result is not a rea
 Readiness grants no integration, push or deployment authority.
 
 An integrator started later reads current assignments and results through the shared runtime;
-it needs no worker conversation, polling service or continuously running coordinator. Before
+it needs no worker conversation, polling service or continuously running coordinator. The
+read-only `workspaces` command lists each assigned repository's worktrees with their holder,
+HEAD, dirty state and whether HEAD still equals the recorded result. Before
 using a handoff, check the applicable passed evidence and commands, locate the submitted
 commit in the named repository, and compare the recorded submitted head, branch HEAD and
 `result.evidence.revision`. They must agree. Review the full proposed history for unfinished
@@ -217,5 +219,7 @@ to active through the normal runtime rules. Do not blindly repeat a push or depl
 Retire a source workspace only after integration is confirmed, its owner has stopped writing,
 and all remaining staged, unstaged, untracked and unpublished work is accounted for. Record the
 canonical result mapping before retirement, especially after squash/rebase. Cleanup needs its
-own applicable authority. New tasks start from freshly fetched canonical history; active tasks
+own applicable authority. The read-only `retire` command reports these gates for one task or
+checkout and, when all pass, the exact commands to run, including a compare-and-swap branch
+deletion that keeps a branch that moved after the report. It removes nothing itself. New tasks start from freshly fetched canonical history; active tasks
 keep their workspaces and update only under their owners' control.
