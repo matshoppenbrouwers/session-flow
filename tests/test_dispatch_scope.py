@@ -1,6 +1,8 @@
 """Static dispatch-scope contract (R-006): a sequence anchor addresses exactly
 one task, and neither execution skill keeps a whole-file dispatch branch."""
 
+from __future__ import annotations
+
 import re
 import tempfile
 import unittest

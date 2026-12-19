@@ -18,6 +18,8 @@ they live; every error the table names is checked against the runtime's own
 `ERROR_CODES`, and every reason a manifest expects is checked against the table.
 """
 
+from __future__ import annotations
+
 import json
 import shutil
 import subprocess

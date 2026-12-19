@@ -16,6 +16,8 @@ the runtime's own `ERROR_CODES`, so an invented error fails, and each scenario f
 is checked to really exhibit the condition its manifest claims.
 """
 
+from __future__ import annotations
+
 import json
 import shutil
 import subprocess
