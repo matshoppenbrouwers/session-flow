@@ -157,6 +157,45 @@ class StoredShapeTests(ShapeCase):
         replayed = store.replayed_result(self.root, "op-shape-0001", "sha256:abc")
         self.assertEqual({"replayed": True}, replayed)
 
+    def test_an_applied_import_whose_journaled_result_is_text_replays_as_empty(self):
+        def git(*arguments):
+            subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *arguments],
+                cwd=self.project,
+                check=True,
+                capture_output=True,
+            )
+
+        payload = {"operation": "op-shape-import", "coordinator": "session-next"}
+        store.write_json(
+            store.operation_path(self.root, "op-shape-import"),
+            {
+                "format": 1,
+                "operation": "op-shape-import",
+                "state": store.APPLIED,
+                "payload_fingerprint": records.digest(payload),
+                "result": "applied",
+            },
+        )
+        namespace = store.read_namespace(self.root)["namespace"]
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-q", "-m", "fixture")
+        request = {
+            "protocol": 1,
+            "command": "import",
+            "project_root": str(self.project),
+            "work_root": str(self.root),
+            "sequence_path": str(self.project / "_devdocs" / "SEQUENCE.md"),
+            "namespace": namespace,
+            "seq": None,
+            "task": None,
+            "input": payload,
+            "config": {},
+        }
+        replayed = store.apply_import(request, payload, {})
+        self.assertEqual({"replayed": True, "changed": False}, replayed)
+
 
 if __name__ == "__main__":
     unittest.main()

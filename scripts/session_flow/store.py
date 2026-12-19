@@ -46,7 +46,10 @@ if TYPE_CHECKING:
 
     from session_flow._types import (
         ActingAuthority,
+        Decision,
+        Handler,
         Identity,
+        ImportedItem,
         ImportPlan,
         JSONObject,
         JSONValue,
@@ -56,6 +59,7 @@ if TYPE_CHECKING:
         RecordContent,
         Request,
         ResultObject,
+        Tombstone,
     )
 
     # What `root_lock` yields: the ownership document written to `owner.json` and into each
@@ -84,6 +88,13 @@ if TYPE_CHECKING:
         `correction`, which `revise` also records."""
 
         correction: JSONValue
+
+    class RecordTarget(TypedDict):
+        """The record a claim, result or transition addresses, before it is read: `task` is as
+        supplied and is checked by `record_path`."""
+
+        seq: str
+        task: Optional[str]
 
     class TombstoneIndex(TypedDict):
         """`.state/tombstones` after `read_tombstones` checked that `entries` is a list."""
@@ -1408,7 +1419,7 @@ def transition(request: Request) -> ResultObject:
     return apply_operation(request, payload, "transition")
 
 
-def check_transition_widening(request: dict, payload: dict) -> None:
+def check_transition_widening(request: Request, payload: JSONObject) -> None:
     """Judge each `allowed_paths` edit of an existing record as `revise` judges one.
 
     The record is read as stored now. If that is not the revision the change expects, planning
@@ -1425,27 +1436,35 @@ def check_transition_widening(request: dict, payload: dict) -> None:
         metadata = change.get("metadata")
         if not isinstance(metadata, dict) or ALLOWED_PATHS_FIELD not in metadata:
             continue
-        path = record_path(work_root, records.parse_item_id(change.get("seq")), change.get("task"))
+        # `record_path` hands any non-None task to `parse_task_id`, which raises unless it is a string.
+        task = cast("str | None", change.get("task"))
+        path = record_path(work_root, records.parse_item_id(change.get("seq")), task)
         current = records.read_record(path)
-        widened = dict(current["metadata"], **{ALLOWED_PATHS_FIELD: metadata[ALLOWED_PATHS_FIELD]})
-        updated = dict(current, metadata=widened)
+        widened: JSONObject = {**current["metadata"], ALLOWED_PATHS_FIELD: metadata[ALLOWED_PATHS_FIELD]}
+        updated: Record = {**current, "metadata": widened}
         policy.check_widening(request, current, updated, payload.get("correction"))
 
 
-def record_target(request: dict, payload: dict) -> dict:
+def record_target(request: Request, payload: JSONObject) -> RecordTarget:
     seq = payload.get("seq", request.get("seq"))
     task = payload.get("task", request.get("task"))
-    return {"seq": records.parse_item_id(seq), "task": task}
+    # `record_path` hands any non-None task to `parse_task_id`, which raises unless it is a string.
+    return {"seq": records.parse_item_id(seq), "task": cast("str | None", task)}
 
 
-def claimed_actor(payload: dict) -> str:
+def target_name(target: RecordTarget) -> str:
+    """The `SEQ` or `SEQ/TASK` name of a target; `record_name` reads only these two fields."""
+    return records.record_name(cast("Identity", target))
+
+
+def claimed_actor(payload: JSONObject) -> str:
     actor = payload.get("actor")
     if not isinstance(actor, str) or not actor:
         raise InvalidRequestError("`actor` must name the agent or session taking this assignment")
     return actor
 
 
-def parse_prerequisite(value, holder: str) -> tuple:
+def parse_prerequisite(value: JSONValue, holder: str) -> tuple[str, str | None]:
     """Split one `depends_on` entry into its item and optional task identity."""
     if not isinstance(value, str):
         raise InvalidIdentityError(
@@ -1458,7 +1477,7 @@ def parse_prerequisite(value, holder: str) -> tuple:
     return records.parse_item_id(seq), records.parse_task_id(task) if task else None
 
 
-def declared_prerequisites(record: dict, holder: str) -> list:
+def declared_prerequisites(record: Record, holder: str) -> list[str]:
     """The `depends_on` entries a record names, normalized to full identities."""
     declared = record["metadata"].get(DEPENDS_FIELD)
     if declared is None:
@@ -1470,12 +1489,12 @@ def declared_prerequisites(record: dict, holder: str) -> list:
             seq=holder,
         )
     return [
-        records.record_name({"seq": seq, "task": task})
+        target_name({"seq": seq, "task": task})
         for seq, task in (parse_prerequisite(entry, holder) for entry in declared)
     ]
 
 
-def prerequisite_record(work_root: Path, name: str, holder: str) -> dict:
+def prerequisite_record(work_root: Path, name: str, holder: str) -> Record:
     """The record one prerequisite names, or a refusal that it names nothing at all."""
     seq, task = parse_prerequisite(name, holder)
     path = record_path(work_root, seq, task)
@@ -1490,14 +1509,16 @@ def prerequisite_record(work_root: Path, name: str, holder: str) -> dict:
     return records.read_record(path)
 
 
-def prerequisite_closure(work_root: Path, holder: str, record: dict) -> tuple:
+def prerequisite_closure(
+    work_root: Path, holder: str, record: Record
+) -> tuple[dict[str, list[str]], dict[str, Record]]:
     """Every prerequisite reachable from a record: its edges, and the records it reaches.
 
     The visited set bounds the walk over a well-formed graph and the depth bounds it
     over a malformed one, so a cycle is reported rather than recursed into.
     """
     edges = {holder: declared_prerequisites(record, holder)}
-    reached = {}
+    reached: dict[str, Record] = {}
     pending = [(name, 1) for name in edges[holder]]
     while pending:
         name, depth = pending.pop()
@@ -1516,7 +1537,7 @@ def prerequisite_closure(work_root: Path, holder: str, record: dict) -> tuple:
     return edges, reached
 
 
-def cyclic_prerequisites(edges: dict) -> list:
+def cyclic_prerequisites(edges: dict[str, list[str]]) -> list[str]:
     """The identities no ordering satisfies: what is left once every settled one is removed."""
     remaining = {name: set(entries) for name, entries in edges.items()}
     while remaining:
@@ -1529,7 +1550,7 @@ def cyclic_prerequisites(edges: dict) -> list:
     return []
 
 
-def check_prerequisites(work_root: Path, holder: str, record: dict) -> None:
+def check_prerequisites(work_root: Path, holder: str, record: Record) -> None:
     """Refuse a claim whose declared prerequisites are unknown, cyclic, or unfinished."""
     edges, reached = prerequisite_closure(work_root, holder, record)
     cyclic = cyclic_prerequisites(edges)
@@ -1591,7 +1612,7 @@ def live_claim(record: Record) -> JSONObject | None:
 
 def stored_record_paths(work_root: Path) -> list[Path]:
     """Every record file under the work root. A leading underscore marks a generated view."""
-    paths = []
+    paths: list[Path] = []
     for directory in sorted(Path(work_root).iterdir()):
         if not (directory.is_dir() and ITEM_DIRECTORY_RE.match(directory.name)):
             continue
@@ -1606,7 +1627,9 @@ def stored_record_paths(work_root: Path) -> list[Path]:
     return [path for path in paths if path.is_file()]
 
 
-def conflicting_claim(work_root: Path, held_by: Path, actor: str, scopes: list):
+def conflicting_claim(
+    work_root: Path, held_by: Path, actor: str, scopes: list[str]
+) -> tuple[str, JSONObject, list[str]] | None:
     """The first live claim of another actor whose write scope this one would overlap.
 
     A work root holds tens of items, so every record is read rather than kept in an
@@ -1626,7 +1649,7 @@ def conflicting_claim(work_root: Path, held_by: Path, actor: str, scopes: list):
     return None
 
 
-def requested_scopes(payload: dict) -> list:
+def requested_scopes(payload: JSONObject) -> list[str]:
     """The write scope a claim declares, normalized for comparison."""
     entries = payload.get(ALLOWED_PATHS_FIELD, [])
     if not isinstance(entries, list) or any(not isinstance(entry, str) for entry in entries):
@@ -1638,7 +1661,7 @@ def requested_scopes(payload: dict) -> list:
     return [normalized_scope(entry) for entry in entries]
 
 
-def check_write_scope(work_root: Path, path: Path, payload: dict, actor: str) -> None:
+def check_write_scope(work_root: Path, path: Path, payload: JSONObject, actor: str) -> None:
     """Refuse a claim whose write scope overlaps one another actor already holds."""
     conflict = conflicting_claim(work_root, path, actor, requested_scopes(payload))
     if conflict is None:
@@ -1653,7 +1676,7 @@ def check_write_scope(work_root: Path, path: Path, payload: dict, actor: str) ->
     )
 
 
-def takeover_authority(payload: dict) -> dict | None:
+def takeover_authority(payload: JSONObject) -> Decision | None:
     """The validated authority that reassigns a held claim, or None when none is offered.
 
     A takeover is a decision like any other, so it carries the same provenance an
@@ -1665,12 +1688,12 @@ def takeover_authority(payload: dict) -> dict | None:
     return records.require_authority(offered, f"a `{TAKEOVER_FIELD}`")
 
 
-def require_applicable_acceptance(current: dict, target: dict) -> None:
+def require_applicable_acceptance(current: Record, target: RecordTarget) -> None:
     status = records.acceptance_status(current)
     if status["applies"]:
         return
     raise MissingAuthorityError(
-        f"{records.record_name(target)} cannot be claimed: {status['reason']}. Accept the record, "
+        f"{target_name(target)} cannot be claimed: {status['reason']}. Accept the record, "
         "or record a same-meaning decision, then claim it",
         seq=target["seq"],
     )
@@ -1683,12 +1706,12 @@ CLAIMABLE_LIFECYCLES = (
 )
 
 
-def require_claimable_lifecycle(current: dict, target: dict) -> None:
+def require_claimable_lifecycle(current: Record, target: RecordTarget) -> None:
     lifecycle = records.lifecycle_of(current)
     if lifecycle in CLAIMABLE_LIFECYCLES:
         return
     raise MissingAuthorityError(
-        f"{records.record_name(target)} is `{lifecycle}` and cannot be claimed; only an `accepted`, "
+        f"{target_name(target)} is `{lifecycle}` and cannot be claimed; only an `accepted`, "
         "`active` or `blocked` record takes a claim. Accept it, or reopen it with a correction, "
         "then claim it",
         seq=target["seq"],
@@ -1697,8 +1720,13 @@ def require_claimable_lifecycle(current: dict, target: dict) -> None:
 
 
 def claim_change(
-    work_root: Path, current: dict, payload: dict, target: dict, coordinator: str, request: dict | None = None
-) -> dict:
+    work_root: Path,
+    current: Record,
+    payload: JSONObject,
+    target: RecordTarget,
+    coordinator: str,
+    request: Request | None = None,
+) -> JSONObject:
     """Plan one bounded assignment, refusing it while another claim or a prerequisite stands.
 
     `allowed_paths` bounds this claim against the other live claims and nothing more.
@@ -1711,18 +1739,21 @@ def claim_change(
     takeover = takeover_authority(payload)
     if isinstance(held, dict) and held.get("actor") != actor and takeover is None:
         raise MissingAuthorityError(
-            f"{records.record_name(target)} is claimed by {held.get('actor')}; record that claim's "
+            f"{target_name(target)} is claimed by {held.get('actor')}; record that claim's "
             "result, or supply `takeover_claim` with the authority that reassigns it",
             actor=held.get("actor"),
         )
     require_applicable_acceptance(current, target)
     require_claimable_lifecycle(current, target)
-    check_prerequisites(work_root, records.record_name(target), current)
+    check_prerequisites(work_root, target_name(target), current)
     check_write_scope(work_root, record_path(work_root, target["seq"], target["task"]), payload, actor)
     stamp = None
     if request is not None:
-        stamp = policy.check_claim(request, policy.goal_policy(request), current, target, payload)
-    claim = {
+        # `check_claim` reads only the `seq` of its target and its name.
+        stamp = policy.check_claim(
+            request, policy.goal_policy(request), current, cast("Identity", target), payload
+        )
+    claim: JSONObject = {
         "actor": actor,
         "coordinator": coordinator,
         "host": current_host(),
@@ -1733,13 +1764,19 @@ def claim_change(
         claim[policy.CLAIM_POLICY_FIELD] = stamp
     if takeover is not None:
         claim["reassigned_from"] = held.get("actor") if isinstance(held, dict) else None
-        claim[TAKEOVER_RECORD_FIELD] = takeover
-    patch = {CLAIM_FIELD: claim}
+        # A `Decision` holds only JSON values; a TypedDict is not a `JSONValue` to the checker.
+        claim[TAKEOVER_RECORD_FIELD] = cast("JSONObject", takeover)
+    patch: JSONObject = {CLAIM_FIELD: claim}
     if records.lifecycle_of(current) == records.LIFECYCLE_ACCEPTED:
         patch["lifecycle"] = records.LIFECYCLE_ACTIVE
     if current["metadata"].get(RESULT_FIELD) is not None:
         patch[RESULT_FIELD] = None
-    return dict(target, expect_revision=payload.get("expect_revision"), metadata=patch)
+    return {
+        "seq": target["seq"],
+        "task": target["task"],
+        "expect_revision": payload.get("expect_revision"),
+        "metadata": patch,
+    }
 
 
 def claim(request: Request) -> ResultObject:
@@ -1766,7 +1803,7 @@ def claim(request: Request) -> ResultObject:
     return apply_operation(request, payload, "claim", [change])
 
 
-def validate_outcome(result) -> dict:
+def validate_outcome(result: JSONValue) -> JSONObject:
     if not isinstance(result, dict):
         raise InvalidRequestError("`result` must be an object naming the outcome of the claimed work")
     outcome = result.get("outcome")
@@ -1792,7 +1829,7 @@ def record_result(request: Request) -> ResultObject:
     target = record_target(request, payload)
     current = records.read_record(record_path(work_root, target["seq"], target["task"]))
     held = current["metadata"].get(CLAIM_FIELD)
-    name = records.record_name(target)
+    name = target_name(target)
     if not isinstance(held, dict):
         raise MissingAuthorityError(
             f"{name} carries no claim; claim the assignment before recording its result",
@@ -1805,15 +1842,16 @@ def record_result(request: Request) -> ResultObject:
             "actor records its result",
             actor=held.get("actor"),
         )
-    change = dict(
-        target,
-        expect_revision=payload.get("expect_revision"),
-        metadata={RESULT_FIELD: validate_outcome(payload.get("result"))},
-    )
+    change: JSONObject = {
+        "seq": target["seq"],
+        "task": target["task"],
+        "expect_revision": payload.get("expect_revision"),
+        "metadata": {RESULT_FIELD: validate_outcome(payload.get("result"))},
+    }
     return apply_operation(request, payload, RESULT_COMMAND, [change])
 
 
-def current_digest(path) -> str | None:
+def current_digest(path: Path | str) -> str | None:
     candidate = Path(path)
     if not candidate.is_file():
         return None
@@ -1821,7 +1859,7 @@ def current_digest(path) -> str | None:
         return records.digest(handle.read())
 
 
-RECORD_WRITE_KEYS = {
+RECORD_WRITE_KEYS: dict[str, frozenset[str]] = {
     "capture": records.CAPTURE_KEYS,
     "revise": records.REVISE_KEYS,
     "accept": records.ACCEPT_KEYS,
@@ -1829,7 +1867,7 @@ RECORD_WRITE_KEYS = {
 UNREADABLE_FILE = (OSError, UnicodeDecodeError)
 
 
-def refresh_written_views(request: dict, seq: str) -> dict:
+def refresh_written_views(request: Request, seq: str) -> ResultObject:
     try:
         return regenerate_views(request, {seq})
     except UNREADABLE_FILE as failure:
@@ -1840,7 +1878,7 @@ def refresh_written_views(request: dict, seq: str) -> dict:
         }
 
 
-def commit_written_record(work_root: Path, message: str, expected: dict) -> dict:
+def commit_written_record(work_root: Path, message: str, expected: Mapping[str, str]) -> ResultObject:
     try:
         return commit_work_root(work_root, message, expected)
     except UNREADABLE_FILE as failure:
@@ -1850,7 +1888,7 @@ def commit_written_record(work_root: Path, message: str, expected: dict) -> dict
         )
 
 
-def locked_record_write(request: dict, handler) -> dict:
+def locked_record_write(request: Request, handler: Handler) -> ResultObject:
     """Run a records handler under the root lock, then render and commit its record and views."""
     command = request["command"]
     payload = records.require_payload(request, command)
@@ -1866,11 +1904,17 @@ def locked_record_write(request: dict, handler) -> dict:
     return result
 
 
+def input_object(request: Request) -> JSONObject:
+    """The request's `--input` when it is an object, else an empty one: these commands need none."""
+    supplied = request.get("input")
+    return supplied if isinstance(supplied, dict) else {}
+
+
 def render(request: Request) -> ResultObject:
     """Write the generated views under the root lock, so a render never races a mutation."""
     from session_flow import views
 
-    payload = request.get("input") if isinstance(request.get("input"), dict) else {}
+    payload = input_object(request)
     work_root = resolved_work_root(request)
     with root_lock(work_root, coordinator_name(payload), requested_takeover(payload)):
         return views.render(request)
@@ -1888,7 +1932,7 @@ def accept(request: Request) -> ResultObject:
     return locked_record_write(request, records.accept)
 
 
-def newline_normalised_digest(path) -> str | None:
+def newline_normalised_digest(path: Path | str) -> str | None:
     """The digest of the file's text with line endings translated, as older journals recorded it."""
     candidate = Path(path)
     if not candidate.is_file():
@@ -1896,14 +1940,16 @@ def newline_normalised_digest(path) -> str | None:
     return records.digest(candidate.read_text(encoding="utf-8"))
 
 
-def change_state(change: dict) -> dict:
+def change_state(change: JSONObject) -> JSONObject:
     """Classify one journalled change against the file that is on disk now.
 
     A journal from an older version holds the digest of the newline-translated text, so either form matches.
     """
-    held = current_digest(change.get("path"))
-    held_forms = {held, newline_normalised_digest(change.get("path"))}
-    report = {"path": change.get("path"), "seq": change.get("seq"), "task": change.get("task")}
+    # defect: a journal entry whose `path` is not text (only a hand edit writes one) raises here.
+    path = cast("str", change.get("path"))
+    held = current_digest(path)
+    held_forms = {held, newline_normalised_digest(path)}
+    report: JSONObject = {"path": path, "seq": change.get("seq"), "task": change.get("task")}
     if change.get("after") in held_forms:
         return dict(report, state=APPLIED)
     if change.get("before") not in held_forms:
@@ -1927,14 +1973,24 @@ def change_state(change: dict) -> dict:
     return dict(report, state=PENDING)
 
 
-def finish_change(change: dict) -> None:
-    Path(change["path"]).parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(Path(change["path"]), change["content"])
+def finish_change(change: JSONObject) -> None:
+    # `change_state` only calls this for a pending change, whose `path` it read as text and whose
+    # `content` it checked is text.
+    path = Path(cast("str", change["path"]))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(path, cast("str", change["content"]))
 
 
-def recovered_result(document: dict, namespace: dict) -> dict:
-    changes = document.get("changes") or []
-    result = {
+def journalled_changes(document: JSONObject) -> list[JSONObject]:
+    """The `changes` a journal entry lists. The runtime wrote them as objects."""
+    # defect: a journal whose `changes` is not a list of objects (only a hand edit writes one)
+    # raises later instead of being refused by name.
+    return cast("list[JSONObject]", document.get("changes") or [])
+
+
+def recovered_result(document: JSONObject, namespace: Namespace) -> ResultObject:
+    changes = journalled_changes(document)
+    result: ResultObject = {
         "operation": document.get("operation"),
         "state": APPLIED,
         "replayed": False,
@@ -1946,13 +2002,14 @@ def recovered_result(document: dict, namespace: dict) -> dict:
             for change in changes
         ],
     }
-    return with_not_closed(result, changes)
+    # `with_not_closed` reads only `not_closed`, which a journal entry carries as it does a plan.
+    return with_not_closed(result, cast("list[PlannedChange]", changes))
 
 
-def reconcile_operation(work_root: Path, namespace: dict, document: dict) -> dict:
+def reconcile_operation(work_root: Path, namespace: Namespace, document: JSONObject) -> ResultObject:
     """Finish one prepared operation, or leave it untouched and explicitly blocked."""
     operation_id = document.get("operation")
-    changes = document.get("changes") or []
+    changes = journalled_changes(document)
     states = [change_state(change) for change in changes]
     if any(state["state"] == DIVERGED for state in states):
         return {"operation": operation_id, "state": BLOCKED, "changes": states}
@@ -1964,33 +2021,33 @@ def reconcile_operation(work_root: Path, namespace: dict, document: dict) -> dic
     return {"operation": operation_id, "state": RESOLVED, "changes": states, "result": result}
 
 
-def unwritten_reservations(work_root: Path) -> list:
+def unwritten_reservations(work_root: Path) -> list[str]:
     """Identities that were reserved but whose record was never written. They stay taken."""
     retained = retained_ids(work_root)
     return sorted(
         {
-            entry["seq"]
+            seq
             for entry in read_tombstones(work_root)["entries"]
             if isinstance(entry, dict)
             and entry.get("state") == "reserved"
-            and isinstance(entry.get("seq"), str)
-            and entry["seq"] not in retained
+            and isinstance(seq := entry.get("seq"), str)
+            and seq not in retained
         }
     )
 
 
 def reconcile(request: Request) -> ResultObject:
     """Finish or explicitly block each prepared operation. It repeats no external effect."""
-    payload = request.get("input") if isinstance(request.get("input"), dict) else {}
+    payload = input_object(request)
     work_root = resolved_work_root(request)
     namespace = read_namespace(work_root)
     validate_bindings(work_root, namespace["repositories"])
-    takeover = requested_takeover(payload) or {"reason": "recovering prepared operations"}
+    takeover: JSONObject = requested_takeover(payload) or {"reason": "recovering prepared operations"}
     with root_lock(work_root, coordinator_name(payload), takeover, allow_pending=True):
         documents = pending_operations(work_root)
         operations = [reconcile_operation(work_root, namespace, document) for document in documents]
         blocked = [entry["operation"] for entry in operations if entry["state"] == BLOCKED]
-        changes = [change for document in documents for change in document.get("changes") or []]
+        changes = [change for document in documents for change in journalled_changes(document)]
         views = regenerate_views(request, touched_items(changes))
         commit = (
             git_failure(
@@ -2015,21 +2072,21 @@ def reconcile(request: Request) -> ResultObject:
         }
 
 
-def git_toplevel(work_root: Path):
+def git_toplevel(work_root: Path) -> str | None:
     completed = run_git(work_root, ["rev-parse", "--show-toplevel"])
     if completed is None or completed.returncode != 0:
         return None
     return completed.stdout.strip()
 
 
-def git_value(work_root: Path, arguments: list):
+def git_value(work_root: Path, arguments: list[str]) -> str | None:
     completed = run_git(work_root, arguments)
     if completed is None or completed.returncode != 0:
         return None
     return completed.stdout.strip()
 
 
-def unversioned_reason(work_root: Path, toplevel) -> str | None:
+def unversioned_reason(work_root: Path, toplevel: str | None) -> str | None:
     """Why the work root has no history of its own, or None when something versions it.
 
     `git rev-parse --show-toplevel` answers for the nearest enclosing repository, so a
@@ -2055,10 +2112,11 @@ def require_versioned_root(work_root: Path, command: str) -> str:
             "from the repository that already holds them",
             work_root=str(work_root),
         )
-    return toplevel
+    # `unversioned_reason` names a missing top level, so a root that passed has one.
+    return cast("str", toplevel)
 
 
-def parse_remote_name(value) -> str:
+def parse_remote_name(value: JSONValue) -> str:
     if value is None:
         return DEFAULT_REMOTE
     if not isinstance(value, str) or not REMOTE_NAME_RE.match(value):
@@ -2081,7 +2139,7 @@ def remote_url(work_root: Path, remote: str) -> str:
     return url
 
 
-def uncommitted_paths(work_root: Path) -> list:
+def uncommitted_paths(work_root: Path) -> list[str]:
     completed = run_git(work_root, ["status", "--porcelain", "--", "."])
     if completed is None or completed.returncode != 0:
         raise InvalidIdentityError(
@@ -2092,7 +2150,9 @@ def uncommitted_paths(work_root: Path) -> list:
     return [line[3:] for line in completed.stdout.splitlines() if line.strip()]
 
 
-def backup_reason(pushed, outstanding: list):
+def backup_reason(
+    pushed: subprocess.CompletedProcess[str] | None, outstanding: list[str]
+) -> str | None:
     if pushed is None or pushed.returncode != 0:
         return "git push failed: " + first_line(pushed)
     if outstanding:
@@ -2105,7 +2165,7 @@ def backup_reason(pushed, outstanding: list):
 
 def backup(request: Request) -> ResultObject:
     """Verify the configured remote and push. It defines no archive format of its own."""
-    payload = request.get("input") if isinstance(request.get("input"), dict) else {}
+    payload = input_object(request)
     work_root = resolved_work_root(request)
     require_versioned_root(work_root, "backup")
     remote = parse_remote_name(payload.get("remote"))
@@ -2132,7 +2192,7 @@ def backup(request: Request) -> ResultObject:
     }
 
 
-def parse_source(payload: dict) -> str:
+def parse_source(payload: JSONObject) -> str:
     source = payload.get("source")
     if not isinstance(source, str) or not source.strip() or source.startswith("-"):
         raise InvalidRequestError(
@@ -2143,7 +2203,7 @@ def parse_source(payload: dict) -> str:
     return source
 
 
-def parse_restore_revision(payload: dict):
+def parse_restore_revision(payload: JSONObject) -> str | None:
     revision = payload.get("revision")
     if revision is None:
         return None
@@ -2210,7 +2270,7 @@ def restore(request: Request) -> ResultObject:
     }
 
 
-def imported_record_change(work_root: Path, item: dict) -> dict | None:
+def imported_record_change(work_root: Path, item: ImportedItem) -> PlannedChange | None:
     """Plan one imported record, or None when that exact record is already stored."""
     seq = records.parse_item_id(item["metadata"]["seq"])
     path = record_path(work_root, seq)
@@ -2229,14 +2289,18 @@ def imported_record_change(work_root: Path, item: dict) -> dict | None:
         "seq": seq,
         "task": None,
         "path": path,
-        "revision": item["metadata"].get("revision", 1),
+        # defect: the survey builds the metadata, so `revision` is an int unless a source file says otherwise.
+        "revision": cast("int", item["metadata"].get("revision", 1)),
         "before": None,
         "after": after,
-        "content": item["text"],
+        # `apply_import` refuses a survey made without a namespace, and only that one has no text.
+        "content": cast("str", item["text"]),
     }
 
 
-def tombstone_change(work_root: Path, entries: list, operation_id: str) -> dict | None:
+def tombstone_change(
+    work_root: Path, entries: list[Tombstone], operation_id: str
+) -> PlannedChange | None:
     """Plan the allocation-index write that retires every identity the survey saw."""
     document = read_tombstones(work_root)
     known = {value for entry in document["entries"] for value in entry_ids(entry)}
@@ -2250,20 +2314,26 @@ def tombstone_change(work_root: Path, entries: list, operation_id: str) -> dict 
     )
     text = json.dumps(document, indent=2, sort_keys=True) + "\n"
     path = tombstones_path(work_root)
-    return {
-        "seq": None,
-        "task": None,
-        "path": path,
-        "revision": None,
-        "before": current_digest(path),
-        "after": records.digest(text),
-        "content": text,
-    }
+    # The index is no record, so it has no `seq` or `revision`; `PlannedChange` names both as set.
+    return cast(
+        "PlannedChange",
+        {
+            "seq": None,
+            "task": None,
+            "path": path,
+            "revision": None,
+            "before": current_digest(path),
+            "after": records.digest(text),
+            "content": text,
+        },
+    )
 
 
-def plan_import_changes(work_root: Path, plan: dict, operation_id: str) -> list:
+def plan_import_changes(
+    work_root: Path, plan: ImportPlan, operation_id: str
+) -> list[PlannedChange]:
     """The allocation index first, then every record the import still has to write."""
-    changes = [tombstone_change(work_root, plan["tombstones"], operation_id)]
+    changes: list[PlannedChange | None] = [tombstone_change(work_root, plan["tombstones"], operation_id)]
     changes += [imported_record_change(work_root, item) for item in plan["items"]]
     return [change for change in changes if change is not None]
 
@@ -2279,7 +2349,7 @@ def refuse_unversioned_root(work_root: Path) -> None:
     )
 
 
-def uncommitted_under(root: Path, ignored: list) -> list:
+def uncommitted_under(root: Path, ignored: Sequence[Path]) -> list[str]:
     """Uncommitted paths of `root`'s repository, dropping everything under an ignored path.
 
     Porcelain status names each path from the repository top, not from `root`.
@@ -2288,7 +2358,7 @@ def uncommitted_under(root: Path, ignored: list) -> list:
     if toplevel is None:
         return []
     excluded = [Path(path).resolve() for path in ignored]
-    outstanding = []
+    outstanding: list[str] = []
     for entry in uncommitted_paths(root):
         candidate = (Path(toplevel) / entry).resolve()
         if any(candidate == path or path in candidate.parents for path in excluded):
@@ -2297,19 +2367,19 @@ def uncommitted_under(root: Path, ignored: list) -> list:
     return outstanding
 
 
-def record_changes(work_root: Path) -> list:
+def record_changes(work_root: Path) -> list[str]:
     """Uncommitted records, ignoring the `.state` journal and lock that recovery owns."""
     return uncommitted_under(work_root, [state_directory(work_root)])
 
 
-def project_changes(request: dict, work_root: Path) -> list:
+def project_changes(request: Request, work_root: Path) -> list[str]:
     """Uncommitted project paths, excluding the work root and the generated sequence."""
     return uncommitted_under(
         Path(request["project_root"]), [work_root, Path(request["sequence_path"])]
     )
 
 
-def refuse_uncommitted(root: Path, outstanding: list, description: str) -> None:
+def refuse_uncommitted(root: Path, outstanding: list[str], description: str) -> None:
     if not outstanding:
         return
     raise InvalidIdentityError(
@@ -2321,7 +2391,7 @@ def refuse_uncommitted(root: Path, outstanding: list, description: str) -> None:
     )
 
 
-def refuse_unsafe_ground(request: dict, work_root: Path) -> None:
+def refuse_unsafe_ground(request: Request, work_root: Path) -> None:
     """Stop before the first write when the ground cannot carry an undo. There is no force."""
     refuse_unversioned_root(work_root)
     refuse_uncommitted(work_root, record_changes(work_root), "work root")
@@ -2330,7 +2400,7 @@ def refuse_unsafe_ground(request: dict, work_root: Path) -> None:
     )
 
 
-def prior_operation(work_root: Path, operation_id: str, fingerprint: str):
+def prior_operation(work_root: Path, operation_id: str, fingerprint: str) -> JSONObject | None:
     """The journal entry for this operation identity, refusing a reuse with another payload."""
     document = load_operation(work_root, operation_id)
     if document is None:
@@ -2345,7 +2415,9 @@ def prior_operation(work_root: Path, operation_id: str, fingerprint: str):
     return document
 
 
-def resume_operation(request: dict, work_root: Path, namespace: dict, document: dict) -> dict:
+def resume_operation(
+    request: Request, work_root: Path, namespace: Namespace, document: JSONObject
+) -> ResultObject:
     """Finish an interrupted operation from its journal instead of planning it again."""
     operation_id = document["operation"]
     resumed = reconcile_operation(work_root, namespace, document)
@@ -2357,8 +2429,8 @@ def resume_operation(request: dict, work_root: Path, namespace: dict, document: 
             operation=operation_id,
             changes=resumed["changes"],
         )
-    result = dict(resumed["result"], resumed=True, changed=True)
-    changes = document.get("changes") or []
+    result: ResultObject = dict(resumed["result"], resumed=True, changed=True)
+    changes = journalled_changes(document)
     result["views"] = regenerate_views(request, touched_items(changes))
     expected = {**change_digests(changes), **written_views(result["views"])}
     result["commit"] = commit_work_root(
@@ -2367,7 +2439,7 @@ def resume_operation(request: dict, work_root: Path, namespace: dict, document: 
     return result
 
 
-def unchanged_import(operation_id: str, namespace: dict) -> dict:
+def unchanged_import(operation_id: str, namespace: Namespace) -> ResultObject:
     return {
         "operation": operation_id,
         "state": APPLIED,
@@ -2398,7 +2470,9 @@ def apply_import(request: Request, payload: JSONObject, plan: ImportPlan) -> Res
         validate_bindings(work_root, namespace["repositories"])
         document = prior_operation(work_root, operation_id, fingerprint)
         if document is not None and document.get("state") == APPLIED:
-            return dict(document.get("result") or {}, replayed=True, changed=False)
+            stored = document.get("result")
+            # A stored `result` that is not an object (only a hand edit writes one) replays as empty.
+            return dict(stored if isinstance(stored, dict) else {}, replayed=True, changed=False)
         if document is not None:
             return resume_operation(request, work_root, namespace, document)
         block_on_pending(work_root, operation_id)
@@ -2412,7 +2486,7 @@ def apply_import(request: Request, payload: JSONObject, plan: ImportPlan) -> Res
         return dict(applied, changed=True)
 
 
-def parse_binding(payload: dict):
+def parse_binding(payload: JSONObject) -> JSONObject | None:
     """Return the repository binding to record, or None when the payload names none."""
     binding = payload.get("repository")
     if binding is None:
@@ -2426,7 +2500,7 @@ def parse_binding(payload: dict):
     return records.parse_repositories([binding])[0]
 
 
-def bound_repositories(existing: list, binding) -> list:
+def bound_repositories(existing: list[JSONObject], binding: JSONObject | None) -> list[JSONObject]:
     """Add the binding once. A name already bound elsewhere is a conflict, not an overwrite."""
     if binding is None:
         return existing
@@ -2443,7 +2517,7 @@ def bound_repositories(existing: list, binding) -> list:
     return existing + [binding]
 
 
-def ignore_local_state(work_root: Path) -> dict:
+def ignore_local_state(work_root: Path) -> dict[str, str]:
     """Keep persistent local journals out of Git status as well as commits.
 
     Returns the digest of the .gitignore text written, keyed by its path, or nothing when no write was needed.
@@ -2461,23 +2535,28 @@ def ignore_local_state(work_root: Path) -> dict:
     return {str(path): records.digest(text)}
 
 
-def write_namespace(work_root: Path, document: dict) -> dict:
+def write_namespace(work_root: Path, document: Namespace) -> dict[str, str]:
     text = json_text(document)
     write_atomic(namespace_path(work_root), text)
     return {str(namespace_path(work_root)): records.digest(text)}
 
 
-def stored_allocation(work_root: Path, created: bool):
+def stored_allocation(work_root: Path, created: bool) -> str | RegistryBinding | None:
     """The allocation setting on disk before a bind, or None when it is absent or unreadable."""
     if created:
         return None
     try:
-        return read_namespace(work_root).get(ALLOCATION_FIELD)
+        return read_namespace(work_root).get("allocation")  # ALLOCATION_FIELD
     except InvalidIdentityError:
         return None
 
 
-def bound_allocation(work_root: Path, document: dict, payload: dict, stored):
+def bound_allocation(
+    work_root: Path,
+    document: Namespace,
+    payload: JSONObject,
+    stored: str | RegistryBinding | None,
+) -> ResultObject | None:
     """Apply a requested allocation binding to the namespace document.
 
     Binding a registry creates it on the remote when it is absent and raises it to the
@@ -2490,10 +2569,12 @@ def bound_allocation(work_root: Path, document: dict, payload: dict, stored):
         return None
     binding, floor = allocation.parse_request(payload[ALLOCATION_FIELD])
     if binding is None:
-        document[ALLOCATION_FIELD] = allocation.LOCAL
+        document["allocation"] = allocation.LOCAL  # ALLOCATION_FIELD
         return {"mode": allocation.LOCAL}
     namespace = document["namespace"]
-    previous = allocation_binding(work_root, {"namespace": namespace, ALLOCATION_FIELD: stored})
+    # `allocation_binding` reads only the namespace and its stored allocation.
+    stored_view = cast("Namespace", {"namespace": namespace, ALLOCATION_FIELD: stored})
+    previous = allocation_binding(work_root, stored_view)
     if previous not in (None, binding):
         carried = allocation.known_highest(work_root, previous, namespace)
         if carried is None and not floor:
@@ -2505,8 +2586,9 @@ def bound_allocation(work_root: Path, document: dict, payload: dict, stored):
             )
         floor = max(floor, carried or 0)
     registered = allocation.register(work_root, namespace, binding, max(floor, highest_taken(work_root)))
-    document[ALLOCATION_FIELD] = binding
-    return registered
+    document["allocation"] = binding  # ALLOCATION_FIELD
+    # A `RegistryState` is reported as it stands; a TypedDict is not a `ResultObject` to the checker.
+    return cast("ResultObject", registered)
 
 
 def bind_namespace(request: Request) -> ResultObject:
@@ -2515,12 +2597,13 @@ def bind_namespace(request: Request) -> ResultObject:
     The namespace UUID is allocated once and never rewritten: a second one orphans
     every record already under the root.
     """
-    payload = request.get("input") or {}
-    if not isinstance(payload, dict):
+    supplied: JSONValue = request.get("input") or {}
+    if not isinstance(supplied, dict):
         raise InvalidRequestError(
             "the bind-namespace payload must be a JSON object carrying an optional `repository` "
             "binding, `allocation` and `coordinator`; omit --input to create the namespace alone"
         )
+    payload = supplied
     binding = parse_binding(payload)
     work_root = Path(request["work_root"])
     if work_root.exists() and not work_root.is_dir():
@@ -2532,7 +2615,7 @@ def bind_namespace(request: Request) -> ResultObject:
     work_root.mkdir(parents=True, exist_ok=True)
     with root_lock(work_root, coordinator_name(payload)):
         created = not namespace_path(work_root).is_file()
-        document = (
+        document: Namespace = (
             {"format": RECORD_FORMAT_VERSION, "namespace": str(uuid.uuid4()), "repositories": []}
             if created
             else read_namespace(work_root, replacing_allocation=ALLOCATION_FIELD in payload)
@@ -2543,7 +2626,7 @@ def bind_namespace(request: Request) -> ResultObject:
         changed = (
             created
             or repositories != document["repositories"]
-            or (registry is not None and stored != document.get(ALLOCATION_FIELD))
+            or (registry is not None and stored != document.get("allocation"))  # ALLOCATION_FIELD
         )
         document["repositories"] = repositories
         written = ignore_local_state(work_root)
@@ -2563,7 +2646,7 @@ def bind_namespace(request: Request) -> ResultObject:
         )
 
 
-def namespace_report(work_root: Path) -> dict:
+def namespace_report(work_root: Path) -> ResultObject:
     try:
         return {"namespace": read_namespace(work_root)["namespace"]}
     except SessionFlowError as failure:
@@ -2578,7 +2661,7 @@ def namespace_report(work_root: Path) -> dict:
         }
 
 
-def allocation_report(work_root: Path) -> dict:
+def allocation_report(work_root: Path) -> ResultObject:
     """How this work root allocates identities, and what that leaves uncovered."""
     try:
         namespace = read_namespace(work_root)
@@ -2588,7 +2671,7 @@ def allocation_report(work_root: Path) -> dict:
     if binding is not None:
         known = allocation.last_known(work_root, binding, namespace["namespace"])
         return {ALLOCATION_FIELD: dict(binding, mode=allocation.REGISTRY, last_known_highest=known)}
-    report = {ALLOCATION_FIELD: {"mode": allocation.LOCAL}}
+    report: ResultObject = {ALLOCATION_FIELD: {"mode": allocation.LOCAL}}
     versioned = unversioned_reason(work_root, git_toplevel(work_root)) is None
     if versioned and git_value(work_root, ["remote"]):
         report["limitations"] = [
@@ -2600,7 +2683,7 @@ def allocation_report(work_root: Path) -> dict:
     return report
 
 
-def journal_report(work_root: Path) -> dict:
+def journal_report(work_root: Path) -> ResultObject:
     try:
         return {
             "pending_operations": [document.get("operation") for document in pending_operations(work_root)],
@@ -2617,7 +2700,7 @@ def journal_report(work_root: Path) -> dict:
         }
 
 
-def unversioned_limitation(work_root: Path, enclosing) -> str:
+def unversioned_limitation(work_root: Path, enclosing: str | None) -> str:
     nested = (
         f" It is ignored by the enclosing repository at {enclosing}, which therefore versions "
         "nothing under it."
@@ -2637,12 +2720,12 @@ def ignored_by_enclosing(work_root: Path) -> bool:
     return completed is not None and completed.returncode == 0
 
 
-def versioning_report(work_root: Path) -> dict:
+def versioning_report(work_root: Path) -> ResultObject:
     """Report what actually versions the work root: its own repository, an enclosing one, or nothing."""
     toplevel = git_toplevel(work_root)
     own = toplevel is not None and os.path.realpath(toplevel) == os.path.realpath(str(work_root))
     if unversioned_reason(work_root, toplevel) is not None:
-        report = {"versioned": False, "limitations": [unversioned_limitation(work_root, toplevel)]}
+        report: ResultObject = {"versioned": False, "limitations": [unversioned_limitation(work_root, toplevel)]}
         if toplevel is not None:
             report["enclosing_repository"] = toplevel
         return report
@@ -2663,7 +2746,7 @@ def versioning_report(work_root: Path) -> dict:
     return report
 
 
-def non_executable_hooks(hooks_path: Path) -> list:
+def non_executable_hooks(hooks_path: Path) -> list[str]:
     if not hooks_path.is_dir():
         return []
     return sorted(
@@ -2673,9 +2756,9 @@ def non_executable_hooks(hooks_path: Path) -> list:
     )
 
 
-def commit_readiness(work_root: Path) -> dict:
+def commit_readiness(work_root: Path) -> ResultObject:
     """What a commit in the work root would meet: Git directory access and the hooks Git would run."""
-    unversioned = {
+    unversioned: ResultObject = {
         "versioned": False,
         "git_dir": None,
         "git_dir_writable": None,
@@ -2734,12 +2817,12 @@ def work_root_report(request: Request) -> ResultObject:
                 "or /session-init for a new project; a non-directory path must be corrected first"
             ],
         }
-    report = {
+    report: ResultObject = {
         "locked": lock_directory(work_root).is_dir(),
         "bootstrap": bootstrap,
         "commit_readiness": commit_readiness(work_root),
     }
-    limitations = []
+    limitations: list[str] = []
     sections = (
         namespace_report(work_root),
         journal_report(work_root),
