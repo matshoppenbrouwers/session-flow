@@ -26,6 +26,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from session_flow import (
     RECORD_FORMAT_VERSION,
@@ -39,6 +40,9 @@ from session_flow import (
     UnsupportedFormatError,
 )
 from session_flow import allocation, assignment, policy, records
+
+if TYPE_CHECKING:
+    from session_flow._types import ImportPlan, JSONObject, Namespace, Record, Request, ResultObject
 
 STATE_DIRECTORY = ".state"
 LOCK_DIRECTORY = "lock"
@@ -193,7 +197,7 @@ def ensure_plain_path(work_root: Path, candidate: Path) -> Path:
     return Path(candidate)
 
 
-def resolved_work_root(request: dict) -> Path:
+def resolved_work_root(request: Request) -> Path:
     work_root = Path(request["work_root"]).resolve()
     if not work_root.is_dir():
         raise InvalidIdentityError(
@@ -203,7 +207,7 @@ def resolved_work_root(request: dict) -> Path:
     return work_root
 
 
-def record_path(work_root: Path, seq: str, task=None) -> Path:
+def record_path(work_root: Path, seq: str, task: str | None = None) -> Path:
     directory = Path(work_root) / records.item_directory(seq)
     if task is None:
         candidate = directory / records.INTENT_FILE
@@ -214,7 +218,7 @@ def record_path(work_root: Path, seq: str, task=None) -> Path:
     return candidate
 
 
-def read_namespace(work_root: Path, replacing_allocation=False) -> dict:
+def read_namespace(work_root: Path, replacing_allocation: bool = False) -> Namespace:
     """Read namespace.json. `replacing_allocation` drops the stored setting unread, for the command that rewrites it."""
     path = namespace_path(work_root)
     if not path.is_file():
@@ -1234,7 +1238,7 @@ def require_command_payload(request: dict, valid: frozenset[str]) -> dict:
     return with_operation_id(payload)
 
 
-def transition(request: dict) -> dict:
+def transition(request: Request) -> ResultObject:
     payload = require_command_payload(request, TRANSITION_KEYS)
     check_transition_widening(request, payload)
     return apply_operation(request, payload, "transition")
@@ -1387,7 +1391,7 @@ def check_prerequisites(work_root: Path, holder: str, record: dict) -> None:
         )
 
 
-def normalized_scope(value) -> str:
+def normalized_scope(value: object) -> str:
     """One `allowed_paths` entry as a comparable path, so `./src/a`, `src/a/` and `src/a/**` agree."""
     text = str(value).strip()
     if text.endswith(GLOB_SUFFIX):
@@ -1400,16 +1404,16 @@ def scopes_overlap(one: str, other: str) -> bool:
     return one == other or one.startswith(other + "/") or other.startswith(one + "/")
 
 
-def claim_scopes(claim: dict) -> list:
+def claim_scopes(claim: JSONObject) -> list[str]:
     entries = claim.get(ALLOWED_PATHS_FIELD)
     return [normalized_scope(entry) for entry in entries] if isinstance(entries, list) else []
 
 
-def shared_scopes(scopes: list, held: list) -> list:
+def shared_scopes(scopes: list[str], held: list[str]) -> list[str]:
     return sorted({one for one in scopes for other in held if scopes_overlap(one, other)})
 
 
-def live_claim(record: dict):
+def live_claim(record: Record) -> JSONObject | None:
     """The claim still bounding a record's work, or None once it is closed or reported."""
     claim = record["metadata"].get(CLAIM_FIELD)
     if not isinstance(claim, dict):
@@ -1421,7 +1425,7 @@ def live_claim(record: dict):
     return claim
 
 
-def stored_record_paths(work_root: Path) -> list:
+def stored_record_paths(work_root: Path) -> list[Path]:
     """Every record file under the work root. A leading underscore marks a generated view."""
     paths = []
     for directory in sorted(Path(work_root).iterdir()):
@@ -1574,7 +1578,7 @@ def claim_change(
     return dict(target, expect_revision=payload.get("expect_revision"), metadata=patch)
 
 
-def claim(request: dict) -> dict:
+def claim(request: Request) -> ResultObject:
     """Record a bounded assignment and start the work: an `accepted` record becomes `active`.
 
     A record that is already `active` keeps its lifecycle. The claim and the move to
@@ -1610,7 +1614,7 @@ def validate_outcome(result) -> dict:
     return dict(result, recorded_at=result.get("recorded_at", now_stamp()))
 
 
-def record_result(request: dict) -> dict:
+def record_result(request: Request) -> ResultObject:
     """Record a claimed task's own result, and settle the task from it in the same operation.
 
     On a task, `passed` appends an evidence entry built from `result.evidence` and moves it
@@ -1698,7 +1702,7 @@ def locked_record_write(request: dict, handler) -> dict:
     return result
 
 
-def render(request: dict) -> dict:
+def render(request: Request) -> ResultObject:
     """Write the generated views under the root lock, so a render never races a mutation."""
     from session_flow import views
 
@@ -1708,15 +1712,15 @@ def render(request: dict) -> dict:
         return views.render(request)
 
 
-def capture(request: dict) -> dict:
+def capture(request: Request) -> ResultObject:
     return locked_record_write(request, records.capture)
 
 
-def revise(request: dict) -> dict:
+def revise(request: Request) -> ResultObject:
     return locked_record_write(request, records.revise)
 
 
-def accept(request: dict) -> dict:
+def accept(request: Request) -> ResultObject:
     return locked_record_write(request, records.accept)
 
 
@@ -1811,7 +1815,7 @@ def unwritten_reservations(work_root: Path) -> list:
     )
 
 
-def reconcile(request: dict) -> dict:
+def reconcile(request: Request) -> ResultObject:
     """Finish or explicitly block each prepared operation. It repeats no external effect."""
     payload = request.get("input") if isinstance(request.get("input"), dict) else {}
     work_root = resolved_work_root(request)
@@ -1935,7 +1939,7 @@ def backup_reason(pushed, outstanding: list):
     return None
 
 
-def backup(request: dict) -> dict:
+def backup(request: Request) -> ResultObject:
     """Verify the configured remote and push. It defines no archive format of its own."""
     payload = request.get("input") if isinstance(request.get("input"), dict) else {}
     work_root = resolved_work_root(request)
@@ -2019,7 +2023,7 @@ def checkout_revision(work_root: Path, revision: str) -> None:
         )
 
 
-def restore(request: dict) -> dict:
+def restore(request: Request) -> ResultObject:
     """Check the work records out of the repository that holds them. It unpacks no archive."""
     payload = require_payload(request)
     source = parse_source(payload)
@@ -2213,7 +2217,7 @@ def unchanged_import(operation_id: str, namespace: dict) -> dict:
     }
 
 
-def apply_import(request: dict, payload: dict, plan: dict) -> dict:
+def apply_import(request: Request, payload: JSONObject, plan: ImportPlan) -> ResultObject:
     """Apply one import as a single journalled operation under the root lock."""
     work_root = resolved_work_root(request)
     operation_id = parse_operation_id(payload.get("operation"))
@@ -2341,7 +2345,7 @@ def bound_allocation(work_root: Path, document: dict, payload: dict, stored):
     return registered
 
 
-def bind_namespace(request: dict) -> dict:
+def bind_namespace(request: Request) -> ResultObject:
     """Create the work root's namespace.json, bind one more repository into it, or bind its registry.
 
     The namespace UUID is allocated once and never rewritten: a second one orphans
@@ -2530,7 +2534,7 @@ def commit_readiness(work_root: Path) -> dict:
     }
 
 
-def namespace_bootstrap(work_root: Path) -> dict:
+def namespace_bootstrap(work_root: Path) -> ResultObject:
     """Only an absent or empty store can receive a new identity during repair."""
     if work_root.is_symlink():
         return {"eligible": False, "reason": "the work root is a symbolic link"}
@@ -2548,7 +2552,7 @@ def namespace_bootstrap(work_root: Path) -> dict:
     }
 
 
-def work_root_report(request: dict) -> dict:
+def work_root_report(request: Request) -> ResultObject:
     """doctor's storage section. It mutates nothing and reports rather than raising."""
     work_root = Path(request["work_root"])
     bootstrap = namespace_bootstrap(work_root)

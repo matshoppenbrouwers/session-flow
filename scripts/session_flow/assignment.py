@@ -16,9 +16,12 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, Callable, cast
+from typing import TYPE_CHECKING, Callable, cast
 
 from . import InvalidRequestError
+
+if TYPE_CHECKING:
+    from ._types import Assignment, Identity, JSONObject, JSONValue, Record, ResultObject
 
 ASSIGNMENT_FIELD = "assignment"
 HISTORY_FIELD = "assignment_history"
@@ -33,7 +36,7 @@ SHA_RE = re.compile(r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
 TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@^~-]{0,199}$")
 BRANCH_FORBIDDEN_RE = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")
 
-EXAMPLE: dict[str, Any] = {
+EXAMPLE: JSONObject = {
     "actor": "agent:A1",
     "worker": "session:worker-1",
     "repository": "git@example.com:org/app.git",
@@ -100,13 +103,13 @@ def full_sha(value: object, key: str) -> str:
     return value.lower()
 
 
-def string_list(value: object, key: str) -> list[Any]:
+def string_list(value: JSONValue, key: str) -> list[JSONValue]:
     if not isinstance(value, list):
         raise InvalidRequestError(f"`assignment.{key}` must be a list", field=key)
-    return list(cast("list[Any]", value))
+    return list(value)
 
 
-def validate(value: object, metadata: dict[str, Any]) -> dict[str, Any]:
+def validate(value: JSONValue, metadata: JSONObject) -> JSONObject:
     """Return the normalized assignment, or raise `invalid-request` naming the first problem.
 
     `metadata` is the record the assignment is written to: its namespace must match, and a
@@ -114,7 +117,6 @@ def validate(value: object, metadata: dict[str, Any]) -> dict[str, Any]:
     """
     if not isinstance(value, dict):
         raise InvalidRequestError("`assignment` must be an object; see `schema revise` for its fields")
-    value = cast("dict[str, Any]", value)
     unknown = sorted(set(value) - set(REQUIRED_FIELDS) - set(OPTIONAL_FIELDS))
     if unknown:
         raise InvalidRequestError(
@@ -124,7 +126,7 @@ def validate(value: object, metadata: dict[str, Any]) -> dict[str, Any]:
     missing = [key for key in REQUIRED_FIELDS if key not in value]
     if missing:
         raise InvalidRequestError(f"`assignment` needs {', '.join(missing)}", missing=missing)
-    result: dict[str, Any] = {}
+    result: JSONObject = {}
     for key in ("actor", "repository"):
         require(text_problem(value[key]), key)
         result[key] = value[key]
@@ -165,8 +167,8 @@ def validate(value: object, metadata: dict[str, Any]) -> dict[str, Any]:
     if STAMP_FIELD in value:
         require(text_problem(value[STAMP_FIELD]), STAMP_FIELD)
         result[STAMP_FIELD] = value[STAMP_FIELD]
-    claim: Any = metadata.get("claim")
-    if isinstance(claim, dict) and cast("dict[str, Any]", claim).get("actor") != result["actor"]:
+    claim = metadata.get("claim")
+    if isinstance(claim, dict) and claim.get("actor") != result["actor"]:
         raise InvalidRequestError(
             f"`assignment.actor` is {result['actor']} but the record is claimed by "
             f"{claim.get('actor')}; name the claim holder, or reassign the claim first",
@@ -176,11 +178,11 @@ def validate(value: object, metadata: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def without_stamp(value: dict[str, Any]) -> dict[str, Any]:
+def without_stamp(value: JSONObject) -> JSONObject:
     return {key: item for key, item in value.items() if key != STAMP_FIELD}
 
 
-def revised_metadata(current: dict[str, Any], edits: dict[str, Any], metadata: dict[str, Any]) -> None:
+def revised_metadata(current: JSONObject, edits: JSONObject, metadata: JSONObject) -> None:
     """Apply a `revise` edit of `assignment` onto `metadata`, keeping the replaced one as history.
 
     `current` is the stored metadata and `edits` the requested patch. An edit equal to the stored
@@ -188,8 +190,8 @@ def revised_metadata(current: dict[str, Any], edits: dict[str, Any], metadata: d
     """
     if ASSIGNMENT_FIELD not in edits:
         return
-    stored: Any = current.get(ASSIGNMENT_FIELD)
-    sent: Any = edits[ASSIGNMENT_FIELD]
+    stored = current.get(ASSIGNMENT_FIELD)
+    sent = edits[ASSIGNMENT_FIELD]
     if sent is None:
         if stored is None:
             metadata.pop(ASSIGNMENT_FIELD, None)
@@ -204,8 +206,10 @@ def revised_metadata(current: dict[str, Any], edits: dict[str, Any], metadata: d
                 return
         replaced.setdefault(STAMP_FIELD, now_stamp())
     if stored is not None:
-        history: list[Any] = list(current.get(HISTORY_FIELD) or [])
-        entry: dict[str, Any] = dict(stored) if isinstance(stored, dict) else {"value": stored}
+        kept = current.get(HISTORY_FIELD) or []
+        # A history that is not a list (only a hand edit writes one) is kept as one entry.
+        history: list[JSONValue] = list(kept) if isinstance(kept, list) else [kept]
+        entry: JSONObject = dict(stored) if isinstance(stored, dict) else {"value": stored}
         entry[REPLACED_FIELD] = now_stamp()
         metadata[HISTORY_FIELD] = history + [entry]
     if replaced is None:
@@ -214,7 +218,7 @@ def revised_metadata(current: dict[str, Any], edits: dict[str, Any], metadata: d
         metadata[ASSIGNMENT_FIELD] = replaced
 
 
-def check_transition_patch(current: dict[str, Any], patch: dict[str, Any]) -> None:
+def check_transition_patch(current: JSONObject, patch: JSONObject) -> None:
     """`transition` never writes an assignment: only `revise` validates it and keeps its history."""
     if ASSIGNMENT_FIELD in patch and patch[ASSIGNMENT_FIELD] != current.get(ASSIGNMENT_FIELD):
         raise InvalidRequestError(
@@ -223,7 +227,7 @@ def check_transition_patch(current: dict[str, Any], patch: dict[str, Any]) -> No
         )
 
 
-def assignment_problems(metadata: dict[str, Any]) -> list[str]:
+def assignment_problems(metadata: JSONObject) -> list[str]:
     """Why a stored assignment would be refused today, or [] when it is valid or absent."""
     stored = metadata.get(ASSIGNMENT_FIELD)
     if stored is None:
@@ -235,12 +239,13 @@ def assignment_problems(metadata: dict[str, Any]) -> list[str]:
     return []
 
 
-def read_assignment(metadata: dict[str, Any]) -> dict[str, Any] | None:
+def read_assignment(metadata: JSONObject) -> Assignment | None:
     """The stored assignment when it is valid, else None."""
-    stored: Any = metadata.get(ASSIGNMENT_FIELD)
+    stored = metadata.get(ASSIGNMENT_FIELD)
     if not isinstance(stored, dict) or assignment_problems(metadata):
         return None
-    return dict(cast("dict[str, Any]", stored))
+    # `validate` accepted it just now, so every field has the type `Assignment` names.
+    return cast("Assignment", dict(stored))
 
 
 def same_path(one: str, other: str) -> bool:
@@ -250,13 +255,13 @@ def same_path(one: str, other: str) -> bool:
 
 def assignment_report(
     record_paths: list[Path],
-    read_record: Callable[[Path], dict[str, Any]],
-    record_name: Callable[[dict[str, Any]], str],
-) -> dict[str, Any]:
+    read_record: Callable[[Path], Record],
+    record_name: Callable[[Identity], str],
+) -> ResultObject:
     """doctor's view of assignments: structured, note-only (unstructured), and invalid ones."""
     structured: list[str] = []
     unstructured: list[str] = []
-    invalid: list[dict[str, Any]] = []
+    invalid: list[ResultObject] = []
     for path in record_paths:
         try:
             record = read_record(path)
@@ -272,12 +277,12 @@ def assignment_report(
                 structured.append(name)
         elif record["identity"].get("task") and (metadata.get("claim") is not None or metadata.get("result") is not None):
             unstructured.append(name)
-    report: dict[str, Any] = {
+    report: ResultObject = {
         "assignments": {"structured": structured, "unstructured": unstructured, "invalid": invalid}
     }
     if invalid:
         report["limitations"] = [
             f"{len(invalid)} record(s) carry an assignment this runtime would refuse "
-            f"({', '.join(entry['record'] for entry in invalid)}); correct each through `revise`"
+            f"({', '.join(str(entry['record']) for entry in invalid)}); correct each through `revise`"
         ]
     return report

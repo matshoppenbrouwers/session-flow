@@ -7,9 +7,14 @@ fields and one minimal example, so validation and description cannot drift.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from . import InvalidRequestError, assignment, records
 
-VALID_KEYS = {
+if TYPE_CHECKING:
+    from ._types import JSONObject, ResultObject
+
+VALID_KEYS: dict[str, frozenset[str]] = {
     "capture": records.CAPTURE_KEYS,
     "accept": records.ACCEPT_KEYS,
     "revise": records.REVISE_KEYS,
@@ -18,7 +23,7 @@ VALID_KEYS = {
     "record-result": records.RESULT_KEYS,
 }
 
-REQUIRED = {
+REQUIRED: dict[str, tuple[str, ...]] = {
     "capture": ("scope",),
     "accept": ("actor", "authority", "expect_revision"),
     "revise": ("expect_revision",),
@@ -27,7 +32,7 @@ REQUIRED = {
     "record-result": ("seq", "actor", "expect_revision", "result"),
 }
 
-EXAMPLES = {
+EXAMPLES: dict[str, JSONObject] = {
     "capture": {
         "scope": "What the work must deliver, in the words the decision will bind.",
         "body": "",
@@ -77,7 +82,7 @@ EXAMPLES = {
 }
 
 
-def describe(command: str | None) -> dict:
+def describe(command: str | None) -> ResultObject:
     """Return a command's required fields, optional fields and one minimal example payload."""
     if command not in VALID_KEYS:
         raise InvalidRequestError(
@@ -86,7 +91,7 @@ def describe(command: str | None) -> dict:
             commands=sorted(VALID_KEYS),
         )
     required = list(REQUIRED[command])
-    described = {
+    described: ResultObject = {
         "required": required,
         "optional": sorted(VALID_KEYS[command] - set(required)),
         "example": EXAMPLES[command],

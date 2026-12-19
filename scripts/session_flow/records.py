@@ -29,6 +29,7 @@ import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from session_flow import (
     RECORD_FORMAT_VERSION,
@@ -40,6 +41,21 @@ from session_flow import (
     UnsupportedFormatError,
 )
 from session_flow import assignment
+
+if TYPE_CHECKING:
+    from session_flow._types import (
+        AcceptanceStatus,
+        ActingAuthority,
+        Decision,
+        EvidenceStatus,
+        Identity,
+        JSONObject,
+        JSONValue,
+        Record,
+        RecordContent,
+        Request,
+        ResultObject,
+    )
 
 META_REGION = "meta"
 SCOPE_REGION = "scope"
@@ -105,7 +121,7 @@ def strip_json_fence(block: str) -> str:
     return "\n".join(lines[1:-1])
 
 
-def parse_metadata(text: str) -> dict:
+def parse_metadata(text: str) -> JSONObject:
     payload = strip_json_fence(find_region(text, META_REGION))
     try:
         metadata = json.loads(payload)
@@ -119,7 +135,7 @@ def parse_metadata(text: str) -> dict:
     return metadata
 
 
-def validate_format(metadata: dict) -> int:
+def validate_format(metadata: JSONObject) -> int:
     version = metadata.get("format")
     if type(version) is not int:
         raise UnsupportedFormatError(
@@ -135,7 +151,7 @@ def validate_format(metadata: dict) -> int:
     return version
 
 
-def parse_item_id(value) -> str:
+def parse_item_id(value: JSONValue) -> str:
     if not isinstance(value, str) or not ITEM_ID_RE.match(value):
         raise InvalidIdentityError(
             f"{value!r} is not a work-item identity; use SEQ-NNN with three to six digits", seq=value
@@ -143,7 +159,7 @@ def parse_item_id(value) -> str:
     return value
 
 
-def parse_task_id(value) -> str:
+def parse_task_id(value: JSONValue) -> str:
     if not isinstance(value, str) or not TASK_ID_RE.match(value):
         raise InvalidIdentityError(
             f"{value!r} is not a task identity; use alphanumeric segments joined by hyphens, such as A1",
@@ -152,7 +168,7 @@ def parse_task_id(value) -> str:
     return value
 
 
-def parse_namespace(value) -> str:
+def parse_namespace(value: JSONValue) -> str:
     if not isinstance(value, str) or not NAMESPACE_RE.match(value):
         raise InvalidIdentityError(
             f"{value!r} is not a namespace UUID; copy the `namespace` value from the work root's "
@@ -162,7 +178,7 @@ def parse_namespace(value) -> str:
     return value
 
 
-def parse_revision(value) -> int:
+def parse_revision(value: JSONValue) -> int:
     if type(value) is not int or value < 1:
         raise InvalidIdentityError(
             f"{value!r} is not a record revision; use a positive integer starting at 1", revision=value
@@ -178,7 +194,7 @@ def valid_binding(entry) -> bool:
     )
 
 
-def parse_repositories(value) -> list[dict]:
+def parse_repositories(value: JSONValue) -> list[JSONObject]:
     if not isinstance(value, list):
         raise InvalidIdentityError("`repositories` must be a list of bindings; wrap the binding in a list")
     for entry in value:
@@ -190,7 +206,7 @@ def parse_repositories(value) -> list[dict]:
     return [dict(entry) for entry in value]
 
 
-def validate_identity(metadata: dict) -> dict:
+def validate_identity(metadata: JSONObject) -> Identity:
     validate_format(metadata)
     missing = [field for field in REQUIRED_FIELDS if field not in metadata]
     if missing:
@@ -220,7 +236,7 @@ def body_text(text: str) -> str:
     return text.strip("\n")
 
 
-def parse_record(text: str) -> dict:
+def parse_record(text: str) -> Record:
     """Parse one record. Raises before any caller can write on every rejection."""
     metadata = parse_metadata(text)
     identity = validate_identity(metadata)
@@ -233,7 +249,7 @@ def parse_record(text: str) -> dict:
     }
 
 
-def render_record(metadata: dict, scope: str, body: str = "") -> str:
+def render_record(metadata: JSONObject, scope: str, body: str = "") -> str:
     """Serialize a record in canonical order: metadata fence, body, scope region."""
     validate_identity(metadata)
     meta_open, meta_close = region_markers(META_REGION)
@@ -252,11 +268,11 @@ def comparable_content(record: dict) -> tuple:
     return json.dumps(metadata, sort_keys=True), record["scope"], record["body"]
 
 
-def record_changed(previous: dict, updated: dict) -> bool:
+def record_changed(previous: RecordContent, updated: RecordContent) -> bool:
     return comparable_content(previous) != comparable_content(updated)
 
 
-def advance_revision(previous: dict, updated: dict) -> int:
+def advance_revision(previous: Record, updated: RecordContent) -> int:
     """Return the revision the updated record must carry. Immutable fields must match."""
     revision = validate_identity(previous["metadata"])["revision"]
     validate_identity(updated["metadata"])
@@ -285,7 +301,7 @@ def item_directory(item_id: str) -> str:
     return parse_item_id(item_id).lower()
 
 
-def resolve_record_path(request: dict) -> Path:
+def resolve_record_path(request: Request) -> Path:
     work_root = Path(request["work_root"])
     if not request.get("seq"):
         raise InvalidIdentityError("this command needs --seq SEQ-NNN to address a work item")
@@ -295,7 +311,7 @@ def resolve_record_path(request: dict) -> Path:
     return ensure_within(work_root, relative)
 
 
-def read_record(path: Path) -> dict:
+def read_record(path: Path) -> Record:
     try:
         text = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError as error:
@@ -309,7 +325,7 @@ def read_record(path: Path) -> dict:
     return parse_record(text)
 
 
-def check_namespace(identity: dict, expected: str | None) -> None:
+def check_namespace(identity: Identity, expected: JSONValue) -> None:
     if expected is None:
         return
     if identity["namespace"] != parse_namespace(expected):
@@ -429,7 +445,7 @@ def normalize_scope(text: str) -> str:
     return "\n".join(group_blocks([normalize_line(line) for line in unified.split("\n")]))
 
 
-def digest(payload) -> str:
+def digest(payload: object) -> str:
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
@@ -493,7 +509,7 @@ def fingerprint_inputs(record: dict) -> dict:
     }
 
 
-def scope_fingerprint(record: dict) -> str:
+def scope_fingerprint(record: RecordContent) -> str:
     return digest(fingerprint_inputs(record))
 
 
@@ -514,7 +530,7 @@ def decision_scope(value, action: str) -> list[str]:
     return list(value)
 
 
-def require_authority(decision, action: str) -> dict:
+def require_authority(decision: JSONValue, action: str) -> Decision:
     """Return the trusted provenance for a decision, or refuse the decision."""
     decision = decision if isinstance(decision, dict) else {}
     actor = decision.get("actor")
@@ -558,7 +574,7 @@ def acceptance_applies(record: dict) -> bool:
     return acceptance is not None and acceptance.get("fingerprint") == scope_fingerprint(record)
 
 
-def acceptance_status(record: dict) -> dict:
+def acceptance_status(record: RecordContent) -> AcceptanceStatus:
     """Applicability is derived from the fingerprint, never stored as a flag."""
     fingerprint = scope_fingerprint(record)
     acceptance = acceptance_of(record)
@@ -585,7 +601,7 @@ def acceptance_status(record: dict) -> dict:
     }
 
 
-def evidence_status(record: dict) -> list[dict]:
+def evidence_status(record: RecordContent) -> list[EvidenceStatus]:
     """Evidence applies only to the fingerprint it was gathered against."""
     fingerprint = scope_fingerprint(record)
     entries = record["metadata"].get(EVIDENCE_KEY) or []
@@ -599,7 +615,7 @@ def evidence_status(record: dict) -> list[dict]:
     ]
 
 
-def record_name(identity: dict) -> str:
+def record_name(identity: Identity) -> str:
     task = identity.get("task")
     return f"{identity['seq']}/{task}" if task else identity["seq"]
 
@@ -745,7 +761,7 @@ def check_tasks_closed(work_root: Path, record: dict, name: str) -> None:
     )
 
 
-def check_completion(work_root: Path, record: dict) -> None:
+def check_completion(work_root: Path, record: Record) -> None:
     """Refuse `done` while the record's own evidence, delivery, or tasks contradict it.
 
     The stored record is what is judged: evidence, a delivery receipt and a task's
@@ -759,7 +775,7 @@ def check_completion(work_root: Path, record: dict) -> None:
     check_tasks_closed(work_root, record, name)
 
 
-def require_claim_holder(current: dict, target: str, authority: dict) -> None:
+def require_claim_holder(current: Record, target: str, authority: ActingAuthority) -> None:
     """Only the actor holding the claim moves a record between lifecycle states."""
     held = lifecycle_of(current)
     if target == held or (held, target) in CLAIM_EXEMPT_TRANSITIONS:
@@ -804,13 +820,13 @@ def require_decision_actor(name: str, identity: dict, held: str, target: str, au
     )
 
 
-def named_actor(payload: dict):
+def named_actor(payload: JSONObject) -> str | None:
     """The payload's own `actor`, or None when it names none and the coordinator stands in."""
     actor = payload.get("actor")
     return actor if isinstance(actor, str) and actor else None
 
 
-def release_retired_claim(previous: str, metadata: dict) -> dict:
+def release_retired_claim(previous: str, metadata: JSONObject) -> JSONObject:
     """A move to `deferred` or `cancelled` drops the claim, so a retired record is held by no one."""
     target = metadata.get("lifecycle", LIFECYCLE_CAPTURED)
     if target != previous and target in RETIRED_LIFECYCLES:
@@ -837,11 +853,11 @@ def check_completed_record(request: dict, current: dict, updated: dict) -> None:
     check_completion(Path(request["work_root"]), planned)
 
 
-def lifecycle_of(record: dict) -> str:
+def lifecycle_of(record: RecordContent) -> str:
     return validate_lifecycle(record["metadata"].get("lifecycle", LIFECYCLE_CAPTURED))
 
 
-def validate_lifecycle(state) -> str:
+def validate_lifecycle(state: JSONValue) -> str:
     if state not in LIFECYCLE_STATES:
         raise InvalidRequestError(
             f"{state!r} is not a lifecycle state; use one of {', '.join(LIFECYCLE_STATES)}",
@@ -850,7 +866,7 @@ def validate_lifecycle(state) -> str:
     return state
 
 
-def check_lifecycle_change(current, target, correction=None) -> str:
+def check_lifecycle_change(current: JSONValue, target: JSONValue, correction: JSONValue = None) -> str:
     """Return the target state, or refuse an illegal or unaccounted-for change."""
     current, target = validate_lifecycle(current), validate_lifecycle(target)
     if current == target:
@@ -872,7 +888,7 @@ def check_lifecycle_change(current, target, correction=None) -> str:
     return target
 
 
-def sort_key(record: dict) -> tuple:
+def sort_key(record: Record) -> tuple[int, int, str, str]:
     """Stable order: priority, then order, then identity."""
     metadata, identity = record["metadata"], record["identity"]
     order = metadata.get("order")
@@ -905,7 +921,7 @@ def write_record_file(path: Path, text: str) -> None:
         ) from error
 
 
-def require_payload(request: dict, command: str) -> dict:
+def require_payload(request: Request, command: str) -> JSONObject:
     payload = request.get("input")
     if not isinstance(payload, dict):
         raise InvalidRequestError(
@@ -915,7 +931,7 @@ def require_payload(request: dict, command: str) -> dict:
     return payload
 
 
-def check_payload_keys(payload: dict, command: str, valid: frozenset[str]) -> None:
+def check_payload_keys(payload: JSONObject, command: str, valid: frozenset[str]) -> None:
     """Refuse a top-level key the command never reads, so a misspelt key cannot be dropped silently."""
     unknown = sorted(set(payload) - valid)
     if unknown:
@@ -1014,7 +1030,7 @@ def settle_scope(current: dict, updated: dict, decision) -> dict | None:
     return check
 
 
-def show(request: dict) -> dict:
+def show(request: Request) -> ResultObject:
     """Read one record and return its parsed content with its fingerprint and acceptance and evidence status."""
     path = resolve_record_path(request)
     record = read_record(path)
@@ -1041,7 +1057,7 @@ def capture_namespace(request: dict, metadata: dict) -> str:
     return parse_namespace(supplied)
 
 
-def new_record_metadata(supplied: dict) -> dict:
+def new_record_metadata(supplied: JSONObject) -> JSONObject:
     """What a new record keeps of supplied metadata: nothing a command or a delivery owns, and `captured`."""
     metadata = {key: value for key, value in supplied.items() if key not in CAPTURE_RESERVED_METADATA}
     delivery = metadata.get(DELIVERY_KEY)
@@ -1080,7 +1096,7 @@ def build_capture_metadata(request: dict, payload: dict) -> dict:
 CAPTURE_KEYS = frozenset({"scope", "body", "metadata", "auto", "coordinator", "takeover"})
 
 
-def capture(request: dict) -> dict:
+def capture(request: Request) -> ResultObject:
     """Write a new record in the captured state. Capture grants no acceptance."""
     payload = require_payload(request, "capture")
     check_payload_keys(payload, "capture", CAPTURE_KEYS)
@@ -1145,7 +1161,7 @@ def check_evidence_patch(stored: dict, patch: dict) -> None:
         )
 
 
-def check_metadata_patch(stored: dict, patch: dict) -> None:
+def check_metadata_patch(stored: JSONObject, patch: JSONObject) -> None:
     """Refuse a metadata patch that changes identity, runtime-owned or helper-owned fields.
 
     A key sent with its stored value is a no-op; `None` counts as a change when a value is stored.
@@ -1205,7 +1221,7 @@ REVISION_KEYS = frozenset(
 REVISE_KEYS = REVISION_KEYS | frozenset({"metadata", "scope", "body", *SCOPE_DECISIONS})
 
 
-def revise(request: dict) -> dict:
+def revise(request: Request) -> ResultObject:
     """Edit a record. A declared same-meaning decision carries acceptance across."""
     from session_flow import policy
 
@@ -1243,7 +1259,7 @@ CLAIM_KEYS = ASSIGNMENT_KEYS | frozenset({ALLOWED_PATHS_FIELD, "claimed_at", TAK
 RESULT_KEYS = ASSIGNMENT_KEYS | frozenset({"result"})
 
 
-def accept(request: dict) -> dict:
+def accept(request: Request) -> ResultObject:
     """Bind the current fingerprint to a decision actor and a trusted authority."""
     path, current, payload = load_for_mutation(request, "accept", ACCEPT_KEYS)
     provenance = require_authority(payload, "accept")

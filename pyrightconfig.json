@@ -1,0 +1,8 @@
+{
+  "include": ["scripts", "tests", "dev"],
+  "exclude": ["**/__pycache__"],
+  "pythonVersion": "3.9",
+  "extraPaths": ["scripts"],
+  "typeCheckingMode": "basic",
+  "strict": ["scripts"]
+}
