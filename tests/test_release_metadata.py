@@ -17,6 +17,7 @@ import re
 import unittest
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_MANIFEST = REPO_ROOT / ".claude-plugin" / "plugin.json"
@@ -72,7 +73,7 @@ def read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def declared_versions() -> dict[str, str]:
+def declared_versions() -> dict[str, Any]:
     """Every place the release number is written, keyed by where a drift would be fixed."""
     plugin = read_json(PLUGIN_MANIFEST)
     marketplace = read_json(MARKETPLACE_MANIFEST)
@@ -88,7 +89,7 @@ def declared_versions() -> dict[str, str]:
     }
 
 
-def shipped_descriptions() -> dict[str, str]:
+def shipped_descriptions() -> dict[str, Any]:
     plugins = read_json(MARKETPLACE_MANIFEST).get("plugins") or []
     assert plugins, "marketplace.json must list at least one plugin"
     return {
@@ -148,6 +149,7 @@ class VersionAgreementTest(unittest.TestCase):
             with self.subTest(where=where):
                 match = SEMVER_RE.match(str(value))
                 self.assertIsNotNone(match, f"{where} is not a semantic version: {value}")
+                assert match is not None
                 self.assertGreaterEqual(
                     int(match.group("major")),
                     MINIMUM_MAJOR,

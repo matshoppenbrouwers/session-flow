@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_ROOT = REPO_ROOT / "scripts"
@@ -55,7 +56,7 @@ def sha256_source(text: str) -> str:
 class Project:
     """A disposable project whose work root is built through the runtime CLI."""
 
-    def __init__(self, directory: Path, config: dict = None):
+    def __init__(self, directory: Path, config: Optional[dict] = None):
         self.root = directory
         self.root.mkdir(parents=True, exist_ok=True)
         paths = {"work": "_devdocs/work", "sequence": "_devdocs/SEQUENCE.md"}
@@ -63,7 +64,7 @@ class Project:
         (self.root / ".session-flow.json").write_text(json.dumps({"paths": paths}), encoding="utf-8")
         self.payloads = 0
 
-    def run(self, command: str, *arguments: str, payload: dict = None) -> dict:
+    def run(self, command: str, *arguments: str, payload: Optional[dict] = None) -> dict:
         call = [sys.executable, "-B", str(ENTRYPOINT), command, "--project-root", str(self.root), *arguments]
         if payload is not None:
             self.payloads += 1
@@ -73,13 +74,13 @@ class Project:
         completed = subprocess.run(call, capture_output=True, text=True, check=False)
         return json.loads(completed.stdout)
 
-    def ok(self, command: str, *arguments: str, payload: dict = None) -> dict:
+    def ok(self, command: str, *arguments: str, payload: Optional[dict] = None) -> dict:
         answer = self.run(command, *arguments, payload=payload)
         if not answer["ok"]:
             raise AssertionError(f"{command} {arguments} failed: {answer['error']}")
         return answer["result"]
 
-    def revision(self, seq: str, task: str = None) -> int:
+    def revision(self, seq: str, task: Optional[str] = None) -> int:
         address = ["--seq", seq] + (["--task", task] if task else [])
         return self.ok("show", *address)["metadata"]["revision"]
 
@@ -91,7 +92,7 @@ class Project:
         return subprocess.run(["git", "-C", str(self.root), *arguments], capture_output=True, text=True, check=False)
 
 
-def build_project(directory: Path, config: dict = None) -> Project:
+def build_project(directory: Path, config: Optional[dict] = None) -> Project:
     """Three items: a hostile captured one, an active one with a task graph, one needing breakdown."""
     project = Project(directory, config)
     project.git("init", "-b", "main")
@@ -100,21 +101,21 @@ def build_project(directory: Path, config: dict = None) -> Project:
     project.ok("bind-namespace")
     namespace = json.loads((project.root / "_devdocs" / "work" / "namespace.json").read_text())["namespace"]
 
-    def capture(seq: str, title: str, scope: str, task: str = None, extra: dict = None, body: str = "") -> None:
+    def capture(seq: str, title: str, scope: str, task: Optional[str] = None, extra: Optional[dict] = None, body: str = "") -> None:
         metadata = {"title": title, "provenance": {"captured_at": STAMP}}
         metadata.update(extra or {})
         address = ["--seq", seq] + (["--task", task] if task else [])
         project.ok("capture", *address, "--namespace", namespace,
                    payload={"scope": scope, "body": body, "metadata": metadata})
 
-    def accept(seq: str, task: str = None) -> None:
+    def accept(seq: str, task: Optional[str] = None) -> None:
         address = ["--seq", seq] + (["--task", task] if task else [])
         project.ok("accept", *address, payload={
             "actor": "user:owner",
             "authority": {"source": "the owner's approval", "revision": STAMP},
             "scope": ["implement"], "expect_revision": project.revision(seq, task), "decided_at": STAMP})
 
-    def claim(seq: str, actor: str, task: str = None) -> None:
+    def claim(seq: str, actor: str, task: Optional[str] = None) -> None:
         target = {"seq": seq, **({"task": task} if task else {})}
         address = ["--seq", seq] + (["--task", task] if task else [])
         project.ok("claim", *address, payload=dict(
@@ -180,9 +181,13 @@ class BoardRenderTest(unittest.TestCase):
         self.assertNotIn(str(self.temporary), self.page)
 
     def test_the_policy_admits_only_the_pages_own_style_and_script(self):
-        policy = CSP_RE.search(self.page).group(1).replace("&#x27;", "'")
-        style = STYLE_RE.search(self.page).group(1)
-        script = SCRIPT_RE.search(self.page).group(1)
+        policy_match = CSP_RE.search(self.page)
+        style_match = STYLE_RE.search(self.page)
+        script_match = SCRIPT_RE.search(self.page)
+        assert policy_match is not None and style_match is not None and script_match is not None
+        policy = policy_match.group(1).replace("&#x27;", "'")
+        style = style_match.group(1)
+        script = script_match.group(1)
         self.assertEqual(
             f"default-src 'none'; script-src {sha256_source(script)}; style-src {sha256_source(style)}; "
             "img-src 'none'; base-uri 'none'; form-action 'none'",

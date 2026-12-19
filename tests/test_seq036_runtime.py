@@ -16,6 +16,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from typing import Optional
 
 TESTS_ROOT = Path(__file__).resolve().parent
 if str(TESTS_ROOT) not in sys.path:
@@ -102,7 +103,7 @@ class SeededCase(StoreCase):
         self.assertEqual(before, snapshot(self.root), "a refused command must not write")
         return answer["error"]
 
-    def assert_succeeds(self, command: str, document: dict, arguments=()) -> dict:
+    def assert_succeeds(self, command: str, document: Optional[dict], arguments=()) -> dict:
         completed, answer = self.run_cli(command, document, *arguments)
         self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
         self.assertTrue(answer["ok"], answer)

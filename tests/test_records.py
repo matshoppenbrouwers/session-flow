@@ -5,6 +5,7 @@ the real entrypoint against a temporary work root and compare a file snapshot
 taken before and after the call.
 """
 
+import importlib.machinery
 import importlib.util
 import json
 import shutil
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, Dict, cast
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_ROOT = REPO_ROOT / "scripts"
@@ -26,6 +28,7 @@ if str(SCRIPTS_ROOT) not in sys.path:
 
 import session_flow  # noqa: E402
 from session_flow import records  # noqa: E402
+from session_flow._types import Record, Request  # noqa: E402
 
 COMMAND_FAMILIES = frozenset(
     {
@@ -72,6 +75,7 @@ GUARDED_RUN = (
 
 def load_entrypoint():
     spec = importlib.util.spec_from_file_location("session_flow_entrypoint", ENTRYPOINT)
+    assert spec is not None and isinstance(spec.loader, importlib.machinery.SourceFileLoader)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -80,11 +84,21 @@ def load_entrypoint():
 CLI = load_entrypoint()
 
 
+def partial_request(fields: Dict[str, str]) -> Request:
+    """A request that deliberately lacks keys, to test how the runtime treats the missing ones."""
+    return cast("Request", fields)
+
+
+def as_dict(value: Any) -> Dict[str, Any]:
+    """Read nested record metadata by key: the tests index it deeper than `JSONValue` allows."""
+    return value
+
+
 def fixture_text(relative: str) -> str:
     return (FIXTURES / relative).read_text(encoding="utf-8")
 
 
-def fixture_record(relative: str) -> dict:
+def fixture_record(relative: str) -> Record:
     return records.parse_record(fixture_text(relative))
 
 
@@ -136,7 +150,7 @@ class RegionParsingTest(unittest.TestCase):
         self.assertEqual(1, fixture_text("valid/seq-001/intent.md").count(records.region_markers("scope")[0]))
 
     def test_task_record_carries_the_task_identity(self):
-        self.assertEqual("A1", fixture_record("valid/seq-001/tasks/A1.md")["identity"]["task"])
+        self.assertEqual("A1", as_dict(fixture_record("valid/seq-001/tasks/A1.md")["identity"])["task"])
 
 
 class RejectedEnvelopeTest(unittest.TestCase):
@@ -258,7 +272,7 @@ class PathResolutionTest(unittest.TestCase):
     """Records are addressed by identity, never by a supplied path."""
 
     def test_identity_resolves_to_the_item_and_task_files(self):
-        request = {"work_root": "/w", "seq": "SEQ-042"}
+        request = partial_request({"work_root": "/w", "seq": "SEQ-042"})
         self.assertEqual(Path("/w/seq-042/intent.md"), records.resolve_record_path(request))
         request["task"] = "A1"
         self.assertEqual(Path("/w/seq-042/tasks/A1.md"), records.resolve_record_path(request))
@@ -267,11 +281,11 @@ class PathResolutionTest(unittest.TestCase):
         for identity in ("../../etc", "SEQ-042/../..", "/etc/passwd", "seq-042"):
             with self.subTest(identity=identity):
                 with self.assertRaises(session_flow.InvalidIdentityError):
-                    records.resolve_record_path({"work_root": "/w", "seq": identity})
+                    records.resolve_record_path(partial_request({"work_root": "/w", "seq": identity}))
 
     def test_a_missing_identity_is_refused(self):
         with self.assertRaises(session_flow.InvalidIdentityError):
-            records.resolve_record_path({"work_root": "/w"})
+            records.resolve_record_path(partial_request({"work_root": "/w"}))
 
     def test_a_path_outside_the_work_root_is_refused(self):
         with self.assertRaises(session_flow.InvalidIdentityError):
@@ -399,8 +413,8 @@ AUTHORITY = {"actor": "maintainer", "authority": {"source": "user-request", "rev
 BASE_SCOPE = "Acceptance survives a reflow.\n\n* one item\n* another item\n"
 
 
-def scope_record(scope: str, **metadata) -> dict:
-    fields = {"format": 1, "namespace": NAMESPACE, "seq": "SEQ-100", "revision": 1}
+def scope_record(scope: str, **metadata) -> Record:
+    fields: Dict[str, Any] = {"format": 1, "namespace": NAMESPACE, "seq": "SEQ-100", "revision": 1}
     fields.update(metadata)
     return {
         "metadata": fields,
@@ -661,7 +675,7 @@ class MutationTest(unittest.TestCase):
     def call(self, command: str, data: dict, *identity: str):
         return run_cli(self.root, command, "--input", self.payload_file(data), *(identity or ("--seq", "SEQ-002")))
 
-    def stored(self, relative: str = "seq-002/intent.md") -> dict:
+    def stored(self, relative: str = "seq-002/intent.md") -> Record:
         return records.parse_record((self.work / relative).read_text(encoding="utf-8"))
 
     def revise(self, **payload):
@@ -719,7 +733,7 @@ class AcceptanceApplicabilityTest(MutationTest):
         stored = self.stored()
         self.assertTrue(records.acceptance_applies(stored))
         self.assertEqual(
-            ["accepted", "same-meaning"], [entry["kind"] for entry in stored["metadata"]["scope_checks"]]
+            ["accepted", "same-meaning"], [entry["kind"] for entry in as_dict(stored["metadata"])["scope_checks"]]
         )
 
     def test_a_same_meaning_decision_without_authority_is_refused(self):
@@ -818,7 +832,7 @@ class StrictPayloadTest(MutationTest):
     def test_a_decision_scope_list_is_accepted(self):
         _, response = self.call("accept", dict(AUTHORITY, expect_revision=4, scope=["implement", "verify"]))
         self.assertTrue(response["ok"], response)
-        self.assertEqual(["implement", "verify"], self.stored()["metadata"]["acceptance"]["scope"])
+        self.assertEqual(["implement", "verify"], as_dict(self.stored()["metadata"])["acceptance"]["scope"])
 
     def test_an_unknown_key_is_refused_and_the_valid_ones_are_listed(self):
         self.refused("accept", dict(AUTHORITY, expect_revision=4, bogus=1), "bogus", "authority", "expect_revision")
@@ -878,7 +892,7 @@ class CaptureAndAcceptTest(MutationTest):
 
     def test_an_auto_capture_records_provenance_and_not_authority(self):
         self.capture(auto=True)
-        self.assertTrue(self.stored("seq-003/intent.md")["metadata"]["provenance"]["auto"])
+        self.assertTrue(as_dict(self.stored("seq-003/intent.md")["metadata"])["provenance"]["auto"])
         _, response = self.call(
             "accept",
             {"expect_revision": 1, "actor": "session-groom", "authority": {"source": "auto", "revision": "1"}},
@@ -896,7 +910,7 @@ class CaptureAndAcceptTest(MutationTest):
         result = response["result"]
         self.assertEqual("accepted", result["lifecycle"])
         self.assertTrue(result["acceptance"]["applies"])
-        acceptance = self.stored("seq-003/intent.md")["metadata"]["acceptance"]
+        acceptance = as_dict(self.stored("seq-003/intent.md")["metadata"])["acceptance"]
         self.assertEqual(records.scope_fingerprint(captured), acceptance["fingerprint"])
         self.assertEqual("maintainer", acceptance["actor"])
         self.assertEqual(["implement", "create-pr"], acceptance["scope"])
@@ -914,7 +928,7 @@ class CaptureAndAcceptTest(MutationTest):
         superseded = response["result"]["previous_fingerprint"]
         _, response = self.call("accept", dict(AUTHORITY, expect_revision=5))
         self.assertTrue(response["result"]["acceptance"]["applies"])
-        checks = self.stored()["metadata"]["scope_checks"]
+        checks = as_dict(self.stored()["metadata"])["scope_checks"]
         self.assertEqual(["accepted", "accepted"], [entry["kind"] for entry in checks])
         self.assertEqual(superseded, checks[-1]["previous_fingerprint"])
 

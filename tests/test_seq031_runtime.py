@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, Dict, cast
 from unittest import mock
 
 TESTS_ROOT = Path(__file__).resolve().parent
@@ -26,6 +27,7 @@ if str(TESTS_ROOT) not in sys.path:
 import test_store as _store_tests  # noqa: E402
 
 from session_flow import records, store, views  # noqa: E402
+from session_flow._types import Request  # noqa: E402
 
 payload = _store_tests.payload
 git = _store_tests.git
@@ -49,7 +51,7 @@ def untouched(path: Path) -> bool:
     return int(path.stat().st_mtime) == OLD_MTIME
 
 
-def written_files(result: dict, request: dict) -> dict:
+def written_files(result: dict, request: Request) -> dict:
     """Map each `written` entry to its resolved file, whether its path is absolute or relative."""
     found = {}
     bases = (Path(request["work_root"]), Path(request["project_root"]))
@@ -64,8 +66,9 @@ def written_files(result: dict, request: dict) -> dict:
 # --------------------------------------------------------------------------- A1
 
 
-def view_request(project_root: Path) -> dict:
-    return {
+def view_request(project_root: Path) -> Request:
+    # Deliberately partial: `board_path`, `html` and `name` stay absent, as these tests always built it.
+    return cast("Request", {
         "protocol": 1,
         "command": "render",
         "project_root": str(project_root),
@@ -76,7 +79,7 @@ def view_request(project_root: Path) -> dict:
         "task": None,
         "input": None,
         "config": {},
-    }
+    })
 
 
 class A1ViewsTest(unittest.TestCase):
@@ -94,7 +97,7 @@ class A1ViewsTest(unittest.TestCase):
             self.write_item(seq, index, title="Item %d" % index, task_lifecycle="accepted")
 
     def write_item(self, seq: str, order: int, title: str, task_lifecycle: str) -> None:
-        metadata = {
+        metadata: Dict[str, Any] = {
             "format": 1, "namespace": VIEW_NAMESPACE, "seq": seq, "revision": 1,
             "title": title, "lifecycle": "accepted", "order": order, "priority": "P2",
         }

@@ -18,6 +18,7 @@ import sys
 import unittest
 import uuid
 from pathlib import Path
+from typing import Any, Optional, cast
 
 TESTS_ROOT = Path(__file__).resolve().parent
 if str(TESTS_ROOT) not in sys.path:
@@ -26,6 +27,7 @@ if str(TESTS_ROOT) not in sys.path:
 import test_store as _store_tests  # noqa: E402
 
 from session_flow import SessionFlowError, records, store  # noqa: E402
+from session_flow._types import ImportPlan, Record  # noqa: E402
 
 payload = _store_tests.payload
 snapshot = _store_tests.snapshot
@@ -163,7 +165,7 @@ class A1SchemaTest(StoreCase):
 class A2ShowTest(StoreCase):
     """`show` adds body, fingerprint, acceptance status and evidence status to what it already returned."""
 
-    def stored(self, task=None) -> dict:
+    def stored(self, task=None) -> Record:
         return records.read_record(store.record_path(self.root, "SEQ-001", task))
 
     def shown(self, task=None) -> dict:
@@ -277,13 +279,13 @@ class OperationCase(StoreCase):
         super().setUp()
         self.accept()
 
-    def revision(self, task="A1") -> int:
+    def revision(self, task: Optional[str] = "A1") -> int:
         return self.record_metadata(task=task)["revision"]
 
-    def fingerprint(self, task="A1") -> str:
+    def fingerprint(self, task: Optional[str] = "A1") -> str:
         return records.scope_fingerprint(records.read_record(store.record_path(self.root, "SEQ-001", task)))
 
-    def accept(self, task="A1", fingerprint=None) -> None:
+    def accept(self, task: Optional[str] = "A1", fingerprint=None) -> None:
         self.patch_record(
             {
                 "acceptance": {
@@ -297,7 +299,7 @@ class OperationCase(StoreCase):
             task=task,
         )
 
-    def claim_document(self, task="A1", **changes) -> dict:
+    def claim_document(self, task: Optional[str] = "A1", **changes) -> dict:
         document = {
             "coordinator": "session-delegation",
             "actor": ACTOR,
@@ -310,7 +312,9 @@ class OperationCase(StoreCase):
         document.update(changes)
         return document
 
-    def result_document(self, outcome="passed", evidence="default", task="A1", actor=ACTOR, **changes) -> dict:
+    def result_document(
+        self, outcome="passed", evidence: Any = "default", task: Optional[str] = "A1", actor=ACTOR, **changes
+    ) -> dict:
         body = {"outcome": outcome, "checks": [{"command": "python3 -B -m unittest", "observed": "ok"}]}
         if evidence == "default":
             evidence = self.EVIDENCE
@@ -428,7 +432,7 @@ class A3OperationIdAndClaimTest(OperationCase):
     def test_a3_import_still_refuses_a_payload_without_operation(self):
         before = snapshot(self.root)
         with self.assertRaises(SessionFlowError) as raised:
-            store.apply_import(self.request("import", {"apply": True}), {"coordinator": "session-next"}, {})
+            store.apply_import(self.request("import", {"apply": True}), {"coordinator": "session-next"}, cast("ImportPlan", {}))
         self.assertIn("operation", str(raised.exception))
         self.assertEqual(before, snapshot(self.root))
 

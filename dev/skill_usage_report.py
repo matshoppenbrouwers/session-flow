@@ -84,7 +84,8 @@ def skill_calls(content, skills: set) -> list:
     calls = []
     for block in content if isinstance(content, list) else []:
         if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Skill":
-            requested = block.get("input") if isinstance(block.get("input"), dict) else {}
+            requested = block.get("input")
+            requested = requested if isinstance(requested, dict) else {}
             calls.append(skill_name(requested.get("skill"), skills))
     return calls
 
@@ -199,6 +200,7 @@ def transcript_files(paths: list) -> list:
 
 
 def main(argv=None) -> int:
+    assert __doc__ is not None
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("paths", nargs="*", type=Path, help="transcript files or directories (default: ~/.claude/projects)")
     parser.add_argument("--json", action="store_true", help="print the totals as one JSON object")

@@ -135,7 +135,9 @@ class RegistryAllocationTest(ClonesCase):
             taken = store.reserve_item_id(work_root, "op-raced-0001", namespace)
         self.assertEqual(["SEQ-003"], raced)
         self.assertEqual("SEQ-004", taken)
-        self.assertEqual(2, store.registry_reservation(work_root, taken)["attempts"])
+        reservation = store.registry_reservation(work_root, taken)
+        assert reservation is not None
+        self.assertEqual(2, reservation["attempts"])
 
     def test_two_clones_that_would_build_the_same_registry_commit_get_different_identities(self):
         """Same author, instant, operation and parent: without a nonce the losing push is a silent no-op."""

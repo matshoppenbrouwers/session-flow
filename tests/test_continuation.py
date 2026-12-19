@@ -27,6 +27,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, Dict, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_ROOT = REPO_ROOT / "scripts"
@@ -101,7 +102,7 @@ class ContinuationRun:
         self.scenario = scenario
         self.action = action
         self.units = []
-        self.stop = None
+        self.stop: Optional[Dict[str, Any]] = None
 
     def call(self, command: str, *arguments, payload=None) -> dict:
         call = [sys.executable, "-B", str(ENTRYPOINT), command, "--project-root", str(self.project)]
@@ -116,6 +117,12 @@ class ContinuationRun:
         arguments = ["--seq", seq] + (["--task", task] if task else [])
         body = self.call("show", *arguments)
         return body["result"]["metadata"]
+
+    @property
+    def reached(self) -> Dict[str, Any]:
+        """The stop the run reached; the tests that read it expect the run to have stopped."""
+        assert self.stop is not None
+        return self.stop
 
     def stopped(self, reason: str, detail: str, condition=None) -> None:
         self.stop = {"reason": reason, "detail": detail, "condition": condition}
@@ -254,8 +261,8 @@ class ContinuationCase(unittest.TestCase):
 
     def assert_stop(self, run: ContinuationRun) -> None:
         self.assertEqual(self.expected["units"], run.units)
-        self.assertEqual(self.expected["reason"], run.stop["reason"])
-        self.assertEqual(self.expected["condition"], run.stop["condition"])
+        self.assertEqual(self.expected["reason"], run.reached["reason"])
+        self.assertEqual(self.expected["condition"], run.reached["condition"])
 
 
 class CapacityTest(ContinuationCase):
@@ -266,7 +273,7 @@ class CapacityTest(ContinuationCase):
     def test_the_run_stops_when_the_capacity_is_spent(self):
         run = self.continuation()
         self.assert_stop(run)
-        self.assertIn("2 of 2 units run", run.stop["detail"])
+        self.assertIn("2 of 2 units run", run.reached["detail"])
 
     def test_the_unit_beyond_the_capacity_is_never_claimed(self):
         self.untouched(self.continuation())
@@ -284,7 +291,7 @@ class CapacityTest(ContinuationCase):
         write_config(self.project, config)
         run = self.continuation()
         self.assertEqual(["SEQ-701/A1", "SEQ-701/A2", "SEQ-701/A3"], run.units)
-        self.assertEqual(NO_CANDIDATE, run.stop["reason"])
+        self.assertEqual(NO_CANDIDATE, run.reached["reason"])
 
 
 class StopConditionTest(ContinuationCase):
@@ -384,7 +391,7 @@ class MalformedPolicyTest(ContinuationCase):
         self.assertIsNone(standing_policy(self.project))
         run = self.continuation()
         self.assertEqual([], run.units)
-        self.assertEqual(NO_AUTHORITY, run.stop["reason"])
+        self.assertEqual(NO_AUTHORITY, run.reached["reason"])
 
     def test_a_policy_missing_its_capacity_authorizes_nothing(self):
         self.refuse(lambda policy: policy.pop("capacity"))
@@ -404,12 +411,12 @@ class MalformedPolicyTest(ContinuationCase):
         write_config(self.project, config)
         run = self.continuation()
         self.assertEqual([], run.units)
-        self.assertEqual(NO_AUTHORITY, run.stop["reason"])
+        self.assertEqual(NO_AUTHORITY, run.reached["reason"])
 
     def test_an_action_outside_the_policy_scope_starts_nothing(self):
         run = ContinuationRun(self.project, self.manifest, action="deploy").run()
         self.assertEqual([], run.units)
-        self.assertEqual(NO_AUTHORITY, run.stop["reason"])
+        self.assertEqual(NO_AUTHORITY, run.reached["reason"])
 
 
 def table_rows(text: str, header: str) -> list:

@@ -86,6 +86,7 @@ class A6DelegationTest(TextCase):
         text = flat(skill("session-delegation"))
         start = re.search(r"close[- ]?out", text, re.IGNORECASE)
         self.assertIsNotNone(start, "no close-out section")
+        assert start is not None
         self.assertRegex(
             text[start.start() : start.start() + 3000],
             r"(?is)`?claim`?.*?`?record-result`?",

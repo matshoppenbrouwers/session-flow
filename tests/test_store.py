@@ -14,6 +14,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from typing import Any, Dict, Optional, cast
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -40,6 +41,7 @@ from session_flow import (  # noqa: E402
     records,
     store,
 )
+from session_flow._types import Record, Request  # noqa: E402
 
 GIT_AVAILABLE = shutil.which("git") is not None
 NEEDS_GIT = "git is required to version the work root"
@@ -59,7 +61,7 @@ def initialize_repository(root: Path) -> None:
     git(root, "commit", "-m", "Initialize synthetic work records")
 
 
-def payload(name: str) -> dict:
+def payload(name: str) -> Dict[str, Any]:
     return json.loads((FIXTURES / "payloads" / name).read_text(encoding="utf-8"))
 
 
@@ -69,6 +71,20 @@ def snapshot(root: Path) -> dict:
         for path in sorted(root.rglob("*"))
         if path.is_file()
     }
+
+
+def read_owner(root: Path) -> Dict[str, Any]:
+    """The recorded lock owner; the tests that call this expect one to exist."""
+    owner = store.read_owner(root)
+    assert owner is not None
+    return owner
+
+
+def load_operation(root: Path, operation_id: str) -> Dict[str, Any]:
+    """The journal of an operation; the tests that call this expect it to exist."""
+    journal = store.load_operation(root, operation_id)
+    assert journal is not None
+    return journal
 
 
 def temporary_files(root: Path) -> list:
@@ -124,8 +140,9 @@ class StoreCase(unittest.TestCase):
     def drop_claim(self, seq="SEQ-001", task=None) -> None:
         self.patch_record({store.CLAIM_FIELD: None}, seq, task)
 
-    def request(self, command: str, document=None, seq=None, task=None) -> dict:
-        return {
+    def request(self, command: str, document=None, seq=None, task=None) -> Request:
+        # Deliberately partial: `board_path`, `html` and `name` stay absent, as these tests always built it.
+        return cast("Request", {
             "protocol": 1,
             "command": command,
             "project_root": str(self.project),
@@ -136,7 +153,7 @@ class StoreCase(unittest.TestCase):
             "task": task,
             "input": document,
             "config": {},
-        }
+        })
 
     def payload_file(self, document: dict) -> Path:
         path = self.project / ("payload-%d.json" % len(list(self.project.glob("payload-*.json"))))
@@ -151,7 +168,9 @@ class StoreCase(unittest.TestCase):
         completed = subprocess.run(call + list(arguments), capture_output=True, text=True, check=False)
         return completed, json.loads(completed.stdout)
 
-    def assert_fails_without_writing(self, command: str, document: dict, code: str) -> dict:
+    def assert_fails_without_writing(
+        self, command: str, document: Optional[dict], code: str
+    ) -> dict:
         before = snapshot(self.root)
         completed, answer = self.run_cli(command, document)
         self.assertEqual(1, completed.returncode, completed.stdout)
@@ -206,7 +225,7 @@ class RootLockTest(StoreCase):
         ownership = store.acquire_lock(self.root, "session-next")
         self.addCleanup(store.release_lock, self.root, ownership)
         self.assertTrue(store.lock_directory(self.root).is_dir())
-        owner = store.read_owner(self.root)
+        owner = read_owner(self.root)
         self.assertEqual(store.current_host(), owner["host"])
         self.assertEqual("session-next", owner["coordinator"])
         self.assertEqual(os.getpid(), owner["pid"])
@@ -243,7 +262,7 @@ class RootLockTest(StoreCase):
             store.acquire_lock(self.root, "session-next")
         ownership = store.acquire_lock(self.root, "session-next", {"reason": "owner process is gone"})
         self.assertEqual(held["token"], ownership["took_over_from"]["token"])
-        self.assertEqual(ownership["token"], store.read_owner(self.root)["token"])
+        self.assertEqual(ownership["token"], read_owner(self.root)["token"])
 
     def test_an_unrecorded_owner_can_be_taken_over(self):
         store.lock_directory(self.root).mkdir(parents=True)
@@ -277,7 +296,7 @@ class RootLockTest(StoreCase):
             thread.join()
         self.assertEqual(1, len(taken))
         self.assertEqual(7, len(refused))
-        self.assertEqual(taken[0]["token"], store.read_owner(self.root)["token"])
+        self.assertEqual(taken[0]["token"], read_owner(self.root)["token"])
 
 
 class ReservationTest(StoreCase):
@@ -325,7 +344,7 @@ class TransitionTest(StoreCase):
         self.assertEqual(2, metadata["revision"])
 
         after_text = (self.root / "seq-001" / "intent.md").read_text(encoding="utf-8")
-        journal = store.load_operation(self.root, "op-lifecycle-0001")
+        journal = load_operation(self.root, "op-lifecycle-0001")
         self.assertEqual("applied", journal["state"])
         self.assertEqual(records.digest(before_text), journal["changes"][0]["before"])
         self.assertEqual(records.digest(after_text), journal["changes"][0]["after"])
@@ -417,7 +436,7 @@ class TransitionTest(StoreCase):
         observed = {}
 
         def observe(plan):
-            observed["journal"] = store.load_operation(self.root, "op-lifecycle-0001")
+            observed["journal"] = load_operation(self.root, "op-lifecycle-0001")
             observed["record"] = (self.root / "seq-001" / "intent.md").read_text(encoding="utf-8")
             return original(plan)
 
@@ -436,7 +455,7 @@ class TransitionTest(StoreCase):
         self.intercept_canonical_write(interrupt)
         with self.assertRaises(KeyboardInterrupt):
             store.transition(self.request("transition", payload("lifecycle-change.json")))
-        journal = store.load_operation(self.root, "op-lifecycle-0001")
+        journal = load_operation(self.root, "op-lifecycle-0001")
         self.assertEqual("prepared", journal["state"])
         self.assertEqual(1, self.record_metadata()["revision"])
         self.assertFalse(store.lock_directory(self.root).exists())
@@ -448,7 +467,7 @@ class TransitionTest(StoreCase):
 
     def test_the_journal_names_the_coordinator_that_applied_it(self):
         self.run_cli("transition", payload("lifecycle-change.json"))
-        owner = store.load_operation(self.root, "op-lifecycle-0001")["owner"]
+        owner = load_operation(self.root, "op-lifecycle-0001")["owner"]
         self.assertEqual("session-next", owner["coordinator"])
         self.assertEqual(store.current_host(), owner["host"])
         self.assertIn("token", owner)
@@ -578,7 +597,7 @@ class LifecycleGuardTest(StoreCase):
         self.assertEqual([earlier, correction], self.record_metadata()["corrections"])
 
     def record_change(self, command, lifecycle="active", **fields):
-        document = payload("acceptance.json") if command == "accept" else {"expect_revision": 1}
+        document: Dict[str, Any] = payload("acceptance.json") if command == "accept" else {"expect_revision": 1}
         document["actor"] = FIXTURE_COORDINATOR
         document.update(fields)
         if command == "accept":
@@ -1027,7 +1046,7 @@ class CommitOwnershipTest(StoreCase):
         self.assertEqual(0, self.run_recovery(failed).returncode)
         self.assertEqual({"seq-001/notes[1].md"}, self.head_paths())
 
-    def request_for(self, command: str) -> dict:
+    def request_for(self, command: str) -> Request:
         document, seq = {
             "capture": (CAPTURE_PAYLOAD, "SEQ-004"),
             "revise": ({"expect_revision": 1, "metadata": {"priority": "P0"}}, "SEQ-001"),
@@ -1036,7 +1055,7 @@ class CommitOwnershipTest(StoreCase):
                 "SEQ-001",
             ),
         }[command]
-        return dict(self.request(command, document, seq=seq), namespace=NAMESPACE)
+        return cast("Request", dict(self.request(command, document, seq=seq), namespace=NAMESPACE))
 
     def assert_change_between_write_and_commit_is_caught(self, command: str) -> None:
         request = self.request_for(command)
@@ -1044,7 +1063,7 @@ class CommitOwnershipTest(StoreCase):
         edited = []
 
         def interfere(*arguments, **options):
-            record = self.intent(request["seq"])
+            record = self.intent(cast("str", request["seq"]))
             edited.append(self.append(record, "\nAnother session edited this record.\n"))
             return regenerate_views(*arguments, **options)
 
@@ -1052,7 +1071,7 @@ class CommitOwnershipTest(StoreCase):
             result = getattr(store, command)(request)
         self.assertFalse(result["commit"]["committed"], result["commit"])
         self.assertIn("changed", result["commit"])
-        self.assertEqual(edited[0], self.intent(request["seq"]).read_text(encoding="utf-8"))
+        self.assertEqual(edited[0], self.intent(cast("str", request["seq"])).read_text(encoding="utf-8"))
         self.assertEqual("1", self.commit_count())
 
     def test_a_capture_edited_after_it_was_written_is_not_committed(self):
@@ -1095,16 +1114,20 @@ class RecordWriteValidationTest(StoreCase):
     def test_an_unknown_key_is_refused_before_a_takeover_happens(self):
         held = self.install_owner("gone-owner.json", host=store.current_host())
         document = dict(CAPTURE_PAYLOAD, scrope="a misspelt key", takeover={"reason": "owner is gone"})
-        request = dict(self.request("capture", document, seq="SEQ-004"), namespace=NAMESPACE)
+        request = cast(
+            "Request", dict(self.request("capture", document, seq="SEQ-004"), namespace=NAMESPACE)
+        )
         with self.assertRaises(InvalidRequestError) as raised:
             store.capture(request)
         self.assertIn("scrope", str(raised.exception))
-        self.assertEqual(held["token"], store.read_owner(self.root)["token"])
+        self.assertEqual(held["token"], read_owner(self.root)["token"])
 
     def test_a_valid_request_may_take_over_a_dead_owners_lock(self):
         self.install_owner("gone-owner.json", host=store.current_host())
         document = dict(CAPTURE_PAYLOAD, takeover={"reason": "owner is gone"})
-        request = dict(self.request("capture", document, seq="SEQ-004"), namespace=NAMESPACE)
+        request = cast(
+            "Request", dict(self.request("capture", document, seq="SEQ-004"), namespace=NAMESPACE)
+        )
         result = store.capture(request)
         self.assertEqual("SEQ-004", result["identity"]["seq"])
         self.assertFalse(store.lock_directory(self.root).exists())
@@ -1271,10 +1294,6 @@ class ClaimAndResultTest(StoreCase):
 class ResultSettlementTest(StoreCase):
     """A result settles only an `active` task, and identity decides task versus item."""
 
-    def setUp(self):
-        super().setUp()
-        self.accept_fixture(task="A1")
-
     ACTOR = "agent:store-implementer"
     EVIDENCE = {"criteria": "one effective writer", "environment": "fixture root"}
 
@@ -1284,7 +1303,7 @@ class ResultSettlementTest(StoreCase):
         self.patch_record({"lifecycle": "active"}, task="A1")
         self.accept()
 
-    def accept(self, task="A1") -> None:
+    def accept(self, task: Optional[str] = "A1") -> None:
         fingerprint = records.scope_fingerprint(records.read_record(store.record_path(self.root, "SEQ-001", task)))
         self.patch_record(
             {
@@ -1304,8 +1323,10 @@ class ResultSettlementTest(StoreCase):
         self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
         return answer["result"]
 
-    def result(self, outcome="passed", evidence="default", task="A1", actor=None) -> dict:
-        body = {"outcome": outcome}
+    def result(
+        self, outcome="passed", evidence: Any = "default", task: Optional[str] = "A1", actor=None
+    ) -> dict:
+        body: Dict[str, Any] = {"outcome": outcome}
         if evidence == "default":
             evidence = self.EVIDENCE
         if evidence is not None:
@@ -1542,7 +1563,7 @@ class WriteScopeTest(StoreCase):
             task,
         )
 
-    def claim_paths(self, paths: list) -> dict:
+    def claim_paths(self, paths: Any) -> dict:
         return dict(payload("claim.json"), allowed_paths=paths)
 
     def assert_claimed(self, document: dict) -> None:
@@ -1744,7 +1765,7 @@ class InterruptedOperationTest(RecoveryCase):
 
     def test_reconcile_finishes_an_operation_whose_records_were_never_replaced(self):
         self.crash_during("apply_planned_changes", payload("two-record-change.json"))
-        self.assertEqual("prepared", store.load_operation(self.root, "op-two-record-0001")["state"])
+        self.assertEqual("prepared", load_operation(self.root, "op-two-record-0001")["state"])
         self.assertEqual(1, self.revision())
         self.assertEqual(1, self.revision(task="A1"))
 
@@ -1756,7 +1777,7 @@ class InterruptedOperationTest(RecoveryCase):
         self.assertEqual(2, self.revision())
         self.assertEqual(2, self.revision(task="A1"))
 
-        journal = store.load_operation(self.root, "op-two-record-0001")
+        journal = load_operation(self.root, "op-two-record-0001")
         self.assertEqual("applied", journal["state"])
         self.assertTrue(journal["result"]["recovered"])
         self.assertEqual([], temporary_files(self.root))
@@ -1765,7 +1786,7 @@ class InterruptedOperationTest(RecoveryCase):
         intent = self.root / "seq-001" / "intent.md"
         intent.write_bytes(intent.read_bytes().replace(b"\n", b"\r\n"))
         self.crash_during("apply_planned_changes", payload("lifecycle-change.json"))
-        journal = store.load_operation(self.root, "op-lifecycle-0001")
+        journal = load_operation(self.root, "op-lifecycle-0001")
         self.assertEqual(store.current_digest(intent), journal["changes"][0]["before"])
         self.assertEqual(1, self.revision())
         answer = self.reconcile()
@@ -1796,7 +1817,7 @@ class InterruptedOperationTest(RecoveryCase):
 
     def test_an_interrupted_view_refresh_leaves_an_applied_operation(self):
         self.crash_during("regenerate_views", payload("lifecycle-change.json"))
-        journal = store.load_operation(self.root, "op-lifecycle-0001")
+        journal = load_operation(self.root, "op-lifecycle-0001")
         self.assertEqual("applied", journal["state"])
         self.assertNotIn("views", journal)
         self.assertEqual(2, self.revision())
@@ -1860,7 +1881,7 @@ class DivergenceTest(RecoveryCase):
         self.assertEqual(["op-two-record-0001"], answer["blocked"])
         self.assertEqual([], answer["resolved"])
         self.assertEqual(foreign, self.task_text())
-        self.assertEqual("prepared", store.load_operation(self.root, "op-two-record-0001")["state"])
+        self.assertEqual("prepared", load_operation(self.root, "op-two-record-0001")["state"])
         self.assertFalse(answer["commit"]["committed"])
         self.assertIn("divergence", answer["commit"]["reason"])
 
@@ -1985,10 +2006,10 @@ class RestoreTest(StoreCase):
         git(self.root, "commit", "-m", "Accept SEQ-001 and leave one operation prepared")
         return operation
 
-    def restore_request(self, document) -> dict:
-        return dict(self.request("restore", document), work_root=str(self.target))
+    def restore_request(self, document) -> Request:
+        return cast("Request", dict(self.request("restore", document), work_root=str(self.target)))
 
-    def restored_record(self) -> dict:
+    def restored_record(self) -> Record:
         return records.read_record(self.target / "seq-001" / "intent.md")
 
     def test_a_restore_into_an_empty_root_reproduces_the_records(self):
@@ -2011,7 +2032,8 @@ class RestoreTest(StoreCase):
         self.build_source()
         store.restore(self.restore_request({"source": str(self.root)}))
         restored = self.restored_record()
-        acceptance = restored["metadata"]["acceptance"]
+        metadata: Dict[str, Any] = restored["metadata"]
+        acceptance = metadata["acceptance"]
         self.assertEqual("maintainer", acceptance["actor"])
         self.assertEqual("maintainer decision", acceptance["authority"]["source"])
         self.assertEqual(records.scope_fingerprint(restored), acceptance["fingerprint"])
