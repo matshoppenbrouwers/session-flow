@@ -1,7 +1,8 @@
 # Workspace awareness
 
-The runtime records where each task's source work happens and can answer a read-only
-question about it: whether a tested commit landed in the target (`integrated`). None of these commands writes a record, a ref, the index or
+The runtime records where each task's source work happens and can answer read-only
+questions about it: which claims are live (`claims`) and whether a tested commit landed in the
+target (`integrated`). None of these commands writes a record, a ref, the index or
 the configuration, fetches, or runs a shell. They support the procedure in
 [Task workspaces and Git handoff](git-workflow.md); they do not replace its authority rules.
 Invoke them as described in [Runtime integration](runtime-integration.md): values the commands
@@ -50,6 +51,51 @@ in `storage.limitations`). None of these makes `doctor` fail.
 The assignment is outside the scope fingerprint, so writing or replacing it never invalidates
 acceptance.
 
+## `claims`
+
+`claims` returns the live claims of the work root: a claim is live while the record has no
+`result` and its lifecycle is neither `done` nor `cancelled`. Each entry names the `record`, its
+`actor`, `coordinator`, `host`, `claimed_at`, `allowed_paths` and `lifecycle`.
+
+Payload, all keys optional:
+
+- `actor`: whose own claims do not count. Each entry gains `own`.
+- `paths`: paths to check. The answer adds `conflicts`, one entry per path and conflicting
+  record with the `holder` and the `held` scopes it overlaps, `checked` and `overlap`. Without
+  `actor`, every live claim counts as another actor's.
+- `root`: the absolute directory relative `paths` sit in. Each path is then also checked in its
+  absolute form, so an integration claim over `/abs/integration/**` is caught.
+
+The comparison is the one `claim` uses: normalized paths, equal or one a directory prefix of the
+other. An overlap is data, not an error; the command answers `ok` either way.
+
+### Optional pre-commit check
+
+`scripts/session_flow/pre_commit_claims.py` is a sample Git pre-commit hook that asks `claims`
+about the staged files, including deletions. It is never installed automatically. To use it in a
+checkout, make `.git/hooks/pre-commit` (or the hook under `core.hooksPath`) an executable script:
+
+```sh
+#!/bin/sh
+exec python3 /abs/path/to/scripts/session_flow/pre_commit_claims.py \
+  --project-root /abs/path/to/canonical/runtime/project
+```
+
+- `SESSION_FLOW_ACTOR` names the committing session's claim actor. When it is unset, every live
+  claim counts as another actor's, your own included, and the hook says so.
+- By default it warns and the commit goes ahead. `--block` in the hook script, or
+  `SESSION_FLOW_CLAIMS_HOOK=block`, stops a commit whose staged files overlap another actor's
+  live claim. `SESSION_FLOW_ALLOW_CLAIMED=1` lets one such commit through with a warning, and
+  `git commit --no-verify` skips every hook.
+- It blocks only on a confirmed overlap. When the runtime cannot answer, it warns and the commit
+  goes ahead.
+
+Limits: it only covers commits from a checkout with the hook installed, so edits from an editor
+outside it stay unfenced until someone commits them there. `actor` is self-declared. Shared files
+that sit outside every `allowed_paths` are never fenced, so a clash on such a file is not caught.
+It runs once per commit, not on every edit, because reading every record takes seconds on slow
+mounts.
+
 ## `integrated`
 
 `integrated` checks whether a revision landed in a target, trying these checks cheapest first and
@@ -97,5 +143,9 @@ Known limit: patch-id matching finds a whole-branch squash, not cherry-picks of 
 - **`merge-tree --write-tree` writes into a temporary object directory.** The repository's own
   objects are an alternate, so the merge can read them, and the directory is removed afterwards:
   the source repository is left byte-for-byte unchanged, which the tests check.
+- **The hook learns the actor from `SESSION_FLOW_ACTOR`**, the simplest mechanism that works for
+  terminals and agents alike. It fails towards warning: unset, it counts every claim.
+- **One overlap rule.** `claims`, the hook and the `retire` gate use the live-claim test and path
+  comparison that `claim` enforces, from the same code.
 - The ladder follows worktrunk's integration checks (MIT OR Apache-2.0). Only the ideas are used;
   no code is copied.
