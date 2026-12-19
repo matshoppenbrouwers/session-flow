@@ -199,6 +199,8 @@ Two skills decide up front instead of pausing mid-run:
 
 Investigate, implement, create PR, merge, deploy, rollback, and external posting are separate permissions throughout. None of them follows from an item being accepted.
 
+When the `continuation` policy sets `"autonomy": "goal"`, the delegation, post-implementation and verification pauses above follow [goal-mode.md](goal-mode.md) instead: the coordinator decides them under the policy and reports each decision at the end. Acceptance, delivery and the release pauses are unchanged, and the run stops at the hard stops that reference names.
+
 ### Parallel execution
 `delegation` and `research-design` both dispatch multiple agents concurrently. Delegation groups the requested task IDs by their recorded dependency IDs; each batch runs in parallel, batches run sequentially, and a request naming one task stays one task. Research-design sends its researcher dispatches in a single message.
 

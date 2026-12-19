@@ -209,6 +209,7 @@ class CleanInstallTest(unittest.TestCase):
             "references/workflow-overview.md",
             "references/sequence-grammar.md",
             "references/customization-guide.md",
+            "references/goal-mode.md",
             "THIRD_PARTY_NOTICES.md",
         ):
             with self.subTest(relative=relative):

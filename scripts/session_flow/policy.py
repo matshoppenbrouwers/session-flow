@@ -1,0 +1,517 @@
+"""The `continuation` policy's autonomy setting, and what the runtime enforces in goal mode.
+
+`.session-flow.json` may hold a `continuation` policy. In guided mode, the default, the runtime
+never reads it: the skills judge it, as they always have, and every command answers exactly as it
+did before goal mode existed. In goal mode (`"autonomy": "goal"`) the runtime validates the whole
+policy and enforces the two bounds it can observe from the records: the path envelope inside which
+`allowed_paths` may be widened without the user, and the item and task capacity of the run. Turns
+cannot be observed here; they bound the run through the generated `/goal` condition instead.
+
+The policy authorizes work. It never authorizes an acceptance, a same-meaning decision, a takeover
+or a delivery: those stay with the user, and `records.require_authority` refuses the policy as
+their source.
+"""
+
+from __future__ import annotations
+
+import posixpath
+import re
+from pathlib import Path
+from typing import Any
+
+from session_flow import (
+    InvalidPolicyError,
+    MissingAuthorityError,
+    SessionFlowError,
+    records,
+)
+
+POLICY_KEY = "continuation"
+AUTONOMY_KEY = "autonomy"
+AUTONOMY_GUIDED = "guided"
+AUTONOMY_GOAL = "goal"
+AUTONOMY_VALUES = (AUTONOMY_GUIDED, AUTONOMY_GOAL)
+POLICY_AUTHORITY_SOURCE = "continuation-policy"
+SCOPE_ALL_ACCEPTED = "accepted"
+GOAL_ACTIONS = ("implement", "test", "refine", "verify", "commit")
+USER_ACTIONS = ("accept", "push", "merge", "deploy", "publish", "tag", "release", "announce", "rollback")
+CAPACITY_KEYS = ("items", "tasks", "turns")
+STOP_CONDITIONS = ("result-not-passed", "delivery-outstanding")
+HARD_STOPS = (
+    "scope-change",
+    "outside-envelope",
+    "push-default-branch",
+    "deploy",
+    "live-data-write",
+    "release-action",
+    "verify-failed-after-repairs",
+)
+REPAIR_ATTEMPTS = 2
+GOAL_KEYS = frozenset(
+    {AUTONOMY_KEY, "authority", "scope", "capacity", "envelope", "stop_conditions", "hard_stops"}
+)
+PROTECTED_PATHS = (".git", ".github", ".claude", ".codex", ".session-flow.json", "CLAUDE.md", "AGENTS.md")
+GLOB_SUFFIX = "/**"
+GLOB_CHARACTERS = re.compile(r"[*?\[]")
+DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+CAPACITY_STOP = "capacity-exhausted"
+ENVELOPE_STOP = "outside-envelope"
+ALLOWED_PATHS_FIELD = "allowed_paths"
+CLAIM_FIELD = "claim"
+CLAIM_POLICY_FIELD = "policy"
+FIX = "edit the `continuation` policy in .session-flow.json"
+
+
+def normalized_path(value: str) -> str:
+    """One path as a comparable entry, normalized the way `claim` compares `allowed_paths`."""
+    text = str(value).strip()
+    text = text.removesuffix(GLOB_SUFFIX)
+    return posixpath.normpath(text.replace("\\", "/") or ".")
+
+
+def inside(path: str, container: str) -> bool:
+    """`path` is `container` or lies under it. A path that contains `container` is not inside it."""
+    return container == "." or path == container or path.startswith(container + "/")
+
+
+def overlaps(one: str, other: str) -> bool:
+    return inside(one, other) or inside(other, one)
+
+
+def refuse(field: str, message: str, **detail: Any) -> InvalidPolicyError:
+    return InvalidPolicyError(f"the continuation policy's {message}; {FIX}", field=field, **detail)
+
+
+def configured_policy(request: dict[str, Any]) -> Any:
+    config = request.get("config")
+    return config.get(POLICY_KEY) if isinstance(config, dict) else None
+
+
+def autonomy_of(policy: Any) -> str:
+    """The mode a stored policy asks for. Absent autonomy is guided; anything unknown is refused."""
+    if not isinstance(policy, dict) or AUTONOMY_KEY not in policy:
+        return AUTONOMY_GUIDED
+    autonomy = policy[AUTONOMY_KEY]
+    if autonomy not in AUTONOMY_VALUES:
+        raise refuse(
+            AUTONOMY_KEY,
+            f"`autonomy` is {autonomy!r}, which is not a mode: set it to `guided` (the default) or "
+            "`goal`, or remove the key",
+            autonomy=autonomy,
+        )
+    return str(autonomy)
+
+
+def checked_authority(policy: dict[str, Any]) -> dict[str, Any]:
+    authority = policy.get("authority")
+    if not isinstance(authority, dict):
+        raise refuse("authority", "`authority` must be an object naming a `source` and its `revision`")
+    source, revision = authority.get("source"), authority.get("revision")
+    if not (isinstance(source, str) and source.strip()):
+        raise refuse("authority", "`authority.source` must name who set this policy")
+    if not (isinstance(revision, str) and revision.strip()):
+        raise refuse("authority", "`authority.revision` must be a non-empty string, such as a timestamp")
+    lowered = source.strip().lower()
+    if lowered in records.PROVENANCE_SOURCES or lowered == POLICY_AUTHORITY_SOURCE:
+        raise refuse(
+            "authority",
+            f"`authority.source` is `{source}`, which is provenance rather than a person or a standing "
+            "decision; name the maintainer or the decision that set the policy",
+        )
+    return {"source": source.strip(), "revision": revision.strip()}
+
+
+def checked_seq(value: Any) -> Any:
+    if value == SCOPE_ALL_ACCEPTED:
+        return SCOPE_ALL_ACCEPTED
+    if not isinstance(value, list) or not value:
+        raise refuse(
+            "scope.seq",
+            "`scope.seq` must list the SEQ-NNN identities the run may take, or be `accepted` for every "
+            "item whose acceptance applies",
+        )
+    try:
+        return sorted({records.parse_item_id(entry) for entry in value})
+    except SessionFlowError as error:
+        raise refuse("scope.seq", f"`scope.seq` holds an entry that is not an identity ({error})") from error
+
+
+def checked_actions(value: Any) -> list[str]:
+    if not isinstance(value, list) or not value or any(not isinstance(entry, str) for entry in value):
+        raise refuse(
+            "scope.actions",
+            f"`scope.actions` must list the actions the run may take, from {', '.join(GOAL_ACTIONS)}",
+        )
+    for action in value:
+        if action in USER_ACTIONS:
+            raise refuse(
+                "scope.actions",
+                f"`scope.actions` names `{action}`, which goal mode never performs: it stays the user's "
+                f"own decision. Remove it; the run may take only {', '.join(GOAL_ACTIONS)}",
+                action=action,
+            )
+        if action not in GOAL_ACTIONS:
+            raise refuse(
+                "scope.actions",
+                f"`scope.actions` names `{action}`, which is not a goal-mode action; use only "
+                f"{', '.join(GOAL_ACTIONS)}",
+                action=action,
+            )
+    return list(dict.fromkeys(value))
+
+
+def checked_scope(policy: dict[str, Any]) -> dict[str, Any]:
+    scope = policy.get("scope")
+    if not isinstance(scope, dict):
+        raise refuse("scope", "`scope` must be an object with `seq` and `actions`")
+    return {"seq": checked_seq(scope.get("seq")), "actions": checked_actions(scope.get("actions"))}
+
+
+def positive_count(capacity: dict[str, Any], key: str) -> int | None:
+    value = capacity.get(key)
+    if value is None:
+        return None
+    if type(value) is not int or value < 1:
+        raise refuse(f"capacity.{key}", f"`capacity.{key}` must be a whole number of at least 1")
+    return value
+
+
+def checked_capacity(policy: dict[str, Any]) -> dict[str, Any]:
+    capacity = policy.get("capacity")
+    if not isinstance(capacity, dict):
+        raise refuse("capacity", "`capacity` must be an object with `turns` and `items` or `tasks`")
+    for key in capacity:
+        if key == "tokens":
+            raise refuse(
+                "capacity.tokens",
+                "`capacity.tokens` cannot be enforced: the runtime never observes token use. Bound the "
+                "run by `items`, `tasks` and `turns` instead",
+            )
+        if key == "units":
+            raise refuse(
+                "capacity.units",
+                "`capacity.units` is the guided-mode count; in goal mode count `tasks` (and `items`)",
+            )
+        if key not in CAPACITY_KEYS:
+            raise refuse(f"capacity.{key}", f"`capacity.{key}` is not a capacity; use {', '.join(CAPACITY_KEYS)}")
+    counted = {key: positive_count(capacity, key) for key in CAPACITY_KEYS}
+    if counted["turns"] is None:
+        raise refuse("capacity.turns", "`capacity.turns` is required: it bounds the `/goal` condition")
+    if counted["items"] is None and counted["tasks"] is None:
+        raise refuse("capacity", "`capacity` needs `items`, `tasks` or both, so the runtime can stop the run")
+    return counted
+
+
+def relative_to_project(request: dict[str, Any], key: str) -> str | None:
+    """A configured path relative to the project root, or None when it lies outside it."""
+    value, root = request.get(key), request.get("project_root")
+    if not (isinstance(value, str) and isinstance(root, str)):
+        return None
+    try:
+        return Path(value).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return None
+
+
+def protected_paths(request: dict[str, Any]) -> list[str]:
+    configured = [relative_to_project(request, key) for key in ("work_root", "sequence_path")]
+    return list(PROTECTED_PATHS) + [path for path in configured if path and path != "."]
+
+
+def checked_entry(entry: Any, protected: list[str]) -> str:
+    if not isinstance(entry, str) or not entry.strip():
+        raise refuse("envelope", "`envelope` entries must be non-empty paths", entry=entry)
+    raw = entry.strip().replace("\\", "/")
+    if raw.startswith("/") or DRIVE_PREFIX.match(raw):
+        raise refuse("envelope", f"`envelope` entry {entry!r} is absolute; write it relative to the project root", entry=entry)
+    path = normalized_path(raw)
+    if path == ".." or path.startswith("../"):
+        raise refuse("envelope", f"`envelope` entry {entry!r} escapes the project root", entry=entry)
+    if path == "." or GLOB_CHARACTERS.search(path):
+        raise refuse(
+            "envelope",
+            f"`envelope` entry {entry!r} is too broad: name a file or a directory (`src/feature/**`), "
+            "never the whole project or a wildcard pattern",
+            entry=entry,
+        )
+    for guarded in protected:
+        if overlaps(path, normalized_path(guarded)):
+            raise refuse(
+                "envelope",
+                f"`envelope` entry {entry!r} covers `{guarded}`, which a goal run never writes: its "
+                "policy, its instructions, its records, CI and Git internals stay outside the envelope",
+                entry=entry,
+                protected=guarded,
+            )
+    return path
+
+
+def checked_envelope(request: dict[str, Any], policy: dict[str, Any]) -> list[str]:
+    envelope = policy.get("envelope")
+    if not isinstance(envelope, list) or not envelope:
+        raise refuse(
+            "envelope",
+            "`envelope` must list the paths inside which `allowed_paths` may be widened without asking",
+        )
+    protected = protected_paths(request)
+    return list(dict.fromkeys(checked_entry(entry, protected) for entry in envelope))
+
+
+def checked_stop_conditions(policy: dict[str, Any]) -> list[str]:
+    conditions = policy.get("stop_conditions")
+    if not isinstance(conditions, list) or any(entry not in STOP_CONDITIONS for entry in conditions):
+        raise refuse(
+            "stop_conditions",
+            f"`stop_conditions` must be a list (it may be empty) holding only {', '.join(STOP_CONDITIONS)}",
+        )
+    return list(conditions)
+
+
+def checked_hard_stops(policy: dict[str, Any]) -> list[str]:
+    extra = policy.get("hard_stops", [])
+    if not isinstance(extra, list) or any(not (isinstance(entry, str) and entry.strip()) for entry in extra):
+        raise refuse(
+            "hard_stops",
+            "`hard_stops` must be a list of names; it adds stops and never removes the fixed ones",
+        )
+    return list(dict.fromkeys(list(HARD_STOPS) + [entry.strip() for entry in extra]))
+
+
+def goal_policy(request: dict[str, Any]) -> dict[str, Any] | None:
+    """The validated goal policy, or None in guided mode. A malformed goal policy is refused."""
+    policy = configured_policy(request)
+    if autonomy_of(policy) != AUTONOMY_GOAL or not isinstance(policy, dict):
+        return None
+    unknown = sorted(str(key) for key in policy if key not in GOAL_KEYS)
+    if unknown:
+        raise refuse(
+            unknown[0],
+            f"goal policy names {', '.join(unknown)}, which goal mode does not define; remove or correct "
+            "it, because a misspelt key would silently drop a constraint",
+            unknown=unknown,
+        )
+    return {
+        "authority": checked_authority(policy),
+        "scope": checked_scope(policy),
+        "capacity": checked_capacity(policy),
+        "envelope": checked_envelope(request, policy),
+        "stop_conditions": checked_stop_conditions(policy),
+        "hard_stops": checked_hard_stops(policy),
+        "repair_attempts": REPAIR_ATTEMPTS,
+    }
+
+
+def covers(request: dict[str, Any], goal: dict[str, Any], seq: str) -> bool:
+    """Whether the run may take this item: it is named, or the scope is every accepted item."""
+    if goal["scope"]["seq"] != SCOPE_ALL_ACCEPTED:
+        return seq in goal["scope"]["seq"]
+    path = Path(request["work_root"]) / records.item_directory(seq) / records.INTENT_FILE
+    if not path.is_file():
+        return False
+    return bool(records.acceptance_status(records.read_record(path))["applies"])
+
+
+def inside_envelope(goal: dict[str, Any], path: str) -> bool:
+    candidate = normalized_path(path)
+    return any(inside(candidate, entry) for entry in goal["envelope"])
+
+
+def stamped_by(record: dict[str, Any], goal: dict[str, Any]) -> bool:
+    claim = record["metadata"].get(CLAIM_FIELD)
+    stamp = claim.get(CLAIM_POLICY_FIELD) if isinstance(claim, dict) else None
+    return (
+        isinstance(stamp, dict)
+        and stamp.get("source") == goal["authority"]["source"]
+        and stamp.get("revision") == goal["authority"]["revision"]
+    )
+
+
+def spent(request: dict[str, Any], goal: dict[str, Any]) -> dict[str, Any]:
+    """The items and tasks claimed under this policy revision, read from the records themselves."""
+    from session_flow import store
+
+    work_root = Path(request["work_root"])
+    identities = []
+    if work_root.is_dir():
+        for path in store.stored_record_paths(work_root):
+            record = records.read_record(path)
+            if stamped_by(record, goal):
+                identities.append(records.record_name(record["identity"]))
+    return {
+        "items": len({name.partition("/")[0] for name in identities}),
+        "tasks": len([name for name in identities if "/" in name]),
+        "identities": sorted(identities),
+    }
+
+
+def remaining(goal: dict[str, Any], used: dict[str, Any]) -> dict[str, Any]:
+    capacity = goal["capacity"]
+    return {
+        key: None if capacity[key] is None else max(capacity[key] - used[key], 0)
+        for key in ("items", "tasks")
+    }
+
+
+def stored_paths(record: dict[str, Any]) -> list[str]:
+    entries = record["metadata"].get(ALLOWED_PATHS_FIELD)
+    if not isinstance(entries, list):
+        return []
+    return [normalized_path(entry) for entry in entries if isinstance(entry, str)]
+
+
+def check_capacity(request: dict[str, Any], goal: dict[str, Any], target: dict[str, Any]) -> None:
+    used = spent(request, goal)
+    name = records.record_name(target)
+    if name in used["identities"]:
+        return
+    capacity = goal["capacity"]
+    seqs = {identity.partition("/")[0] for identity in used["identities"]}
+    over = None
+    if target.get("task") and capacity["tasks"] is not None and used["tasks"] >= capacity["tasks"]:
+        over = f"{used['tasks']} of {capacity['tasks']} tasks"
+    elif target["seq"] not in seqs and capacity["items"] is not None and used["items"] >= capacity["items"]:
+        over = f"{used['items']} of {capacity['items']} items"
+    if over is None:
+        return
+    raise MissingAuthorityError(
+        f"{name} cannot be claimed under the continuation policy: its capacity is spent ({over} "
+        f"claimed under revision {goal['authority']['revision']}). This is the `{CAPACITY_STOP}` stop: "
+        "report the run and the next candidate. The user renews capacity by editing the policy and "
+        "giving it a new `authority.revision`",
+        stop=CAPACITY_STOP,
+        spent={"items": used["items"], "tasks": used["tasks"]},
+        capacity=capacity,
+    )
+
+
+def check_claim(request: dict[str, Any], goal: dict[str, Any] | None, current: dict[str, Any], target: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Judge a claim against a goal policy, and return the stamp the claim records, or None.
+
+    Records the policy does not cover keep guided behaviour, so another session working other items
+    on the same work root is not bound by this run's envelope or capacity.
+    """
+    if goal is None or not covers(request, goal, target["seq"]):
+        return None
+    planned = stored_paths(current)
+    requested = payload.get(ALLOWED_PATHS_FIELD, [])
+    requested = requested if isinstance(requested, list) else []
+    outside = [
+        str(entry)
+        for entry in requested
+        if not any(inside(normalized_path(str(entry)), held) for held in planned)
+        and not inside_envelope(goal, str(entry))
+    ]
+    if outside:
+        raise MissingAuthorityError(
+            f"{records.record_name(target)} cannot be claimed over {', '.join(outside)}: those paths lie "
+            "outside both the record's `allowed_paths` and the continuation policy's envelope. This is "
+            f"the `{ENVELOPE_STOP}` hard stop: ask the user, and widen the record with their approval "
+            "quoted in a `revise` correction before claiming",
+            stop=ENVELOPE_STOP,
+            paths=outside,
+        )
+    check_capacity(request, goal, target)
+    return {"autonomy": AUTONOMY_GOAL, **goal["authority"]}
+
+
+def cites_policy(correction: Any) -> bool:
+    if not isinstance(correction, dict):
+        return False
+    authority = correction.get("authority")
+    source = authority.get("source") if isinstance(authority, dict) else None
+    return isinstance(source, str) and source.strip().lower() == POLICY_AUTHORITY_SOURCE
+
+
+def check_policy_widening(request: dict[str, Any], goal: dict[str, Any] | None, name: str, seq: str, added: list[str], correction: dict[str, Any]) -> None:
+    actor = correction.get("actor")
+    if not (isinstance(actor, str) and actor.strip()):
+        raise MissingAuthorityError(
+            "a widening that cites the continuation policy names the `actor` that widened it in `correction`"
+        )
+    if goal is None:
+        raise MissingAuthorityError(
+            f"no goal-mode continuation policy is in force, so `{POLICY_AUTHORITY_SOURCE}` cannot "
+            f"authorize widening {name}; ask the user and quote their approval in `correction`"
+        )
+    cited = correction["authority"].get("revision")
+    if cited != goal["authority"]["revision"]:
+        raise MissingAuthorityError(
+            f"the correction cites policy revision {cited!r}, and the policy in force is revision "
+            f"{goal['authority']['revision']!r}; re-read the policy before widening {name}",
+            cited=cited,
+            revision=goal["authority"]["revision"],
+        )
+    if not covers(request, goal, seq):
+        raise MissingAuthorityError(
+            f"the continuation policy's scope does not cover {seq}, so it cannot widen {name}; ask the user",
+            seq=seq,
+        )
+    outside = [path for path in added if not inside_envelope(goal, path)]
+    if outside:
+        raise MissingAuthorityError(
+            f"widening {name} to {', '.join(outside)} leaves the continuation policy's envelope. This is "
+            f"the `{ENVELOPE_STOP}` hard stop: ask the user, and quote their approval in `correction`",
+            stop=ENVELOPE_STOP,
+            paths=outside,
+        )
+
+
+def check_widening(request: dict[str, Any], current: dict[str, Any], updated: dict[str, Any], correction: Any) -> None:
+    """Refuse a widening of `allowed_paths` that a goal policy does not allow.
+
+    Guided mode keeps today's behaviour: the runtime never reads the policy for a widening unless the
+    correction cites it. Under goal mode a widening of a covered record carries either the policy's
+    provenance, with every added path inside the envelope, or the user's approval quoted in
+    `correction`, as guided mode does.
+    """
+    held = stored_paths(current)
+    added = [path for path in stored_paths(updated) if not any(inside(path, entry) for entry in held)]
+    citing = cites_policy(correction)
+    if not added and not citing:
+        return
+    goal = goal_policy(request)
+    name = records.record_name(current["identity"])
+    seq = current["identity"]["seq"]
+    if citing:
+        return check_policy_widening(request, goal, name, seq, added, correction)
+    if goal is None or not covers(request, goal, seq):
+        return None
+    if not correction:
+        raise MissingAuthorityError(
+            f"widening {name} to {', '.join(added)} needs authority under goal mode: either cite the "
+            f"continuation policy in `correction` (`authority.source` `{POLICY_AUTHORITY_SOURCE}`), with "
+            "every added path inside its envelope, or quote the user's approval in `correction`",
+            stop=ENVELOPE_STOP,
+            paths=added,
+        )
+    return None
+
+
+def report(request: dict[str, Any]) -> dict[str, Any]:
+    """The `policy` command: the mode in force, the validated goal policy, and what is spent."""
+    stored = configured_policy(request)
+    goal = goal_policy(request)
+    answer: dict[str, Any] = {"autonomy": autonomy_of(stored), "policy": stored, "goal": None, "covers": None}
+    if goal is None:
+        return answer
+    used = spent(request, goal)
+    answer["goal"] = dict(
+        goal,
+        spent={"items": used["items"], "tasks": used["tasks"]},
+        remaining=remaining(goal, used),
+    )
+    if request.get("seq"):
+        seq = records.parse_item_id(request["seq"])
+        answer["covers"] = {"seq": seq, "covered": covers(request, goal, seq)}
+    return answer
+
+
+def doctor_report(request: dict[str, Any]) -> dict[str, Any]:
+    """What `doctor` says about the policy. It reports a malformed policy and never raises for it."""
+    stored = configured_policy(request)
+    raw = stored.get(AUTONOMY_KEY, AUTONOMY_GUIDED) if isinstance(stored, dict) else AUTONOMY_GUIDED
+    try:
+        goal_policy(request)
+    except SessionFlowError as error:
+        return {"autonomy": raw, "valid": False, "error": error.as_error()}
+    return {"autonomy": raw, "valid": True, "error": None}

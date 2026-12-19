@@ -195,6 +195,7 @@ hand.
 | `revise` | Change a record under an expected revision. A `same_meaning` decision in the payload records both fingerprints. |
 | `accept` | Bind an acceptance record to the current fingerprint and authority. |
 | `select` | Return one candidate and its eligibility reasons. It never starts execution. |
+| `policy` | Report the `continuation` policy's autonomy and, in goal mode, the validated policy, the capacity spent and remaining, and with `--seq` whether the policy covers that item. Never mutates. |
 | `claim` | Record a bounded assignment and move an `accepted` record to `active`. It does not run or schedule that assignment. |
 | `record-result` | Record a scoped result. On a task, `passed` closes it and `blocked` blocks it. |
 | `transition` | Apply a lifecycle transition. |
@@ -266,6 +267,41 @@ the record `accepted`. A direct `accepted` to `done` transition stays illegal.
 `record-result` decides task versus item by the record's path. A new record created by `capture` or
 `transition` gets `task` only from its path (a `task` in the supplied metadata is dropped), and
 `revise` and `transition` patches cannot set or change a record's `task` or `seq`.
+
+### Goal mode
+
+The `continuation` policy in `.session-flow.json` is read by the runtime only when it sets
+`"autonomy": "goal"`, or names a value the runtime does not know. In guided mode, the default, no
+command reads it, and every command answers as it did before goal mode existed. The policy's shape,
+the stops and the coordinator's loop are in [goal-mode.md](goal-mode.md); this section is what the
+runtime itself does.
+
+- `policy`, `doctor`, `claim`, and a `revise` or `transition` that widens `allowed_paths` validate
+  the policy. An unknown `autonomy`, a goal policy missing `authority`, `scope`, `capacity`,
+  `envelope` or `stop_conditions`, a `tokens` or `units` capacity, an action outside `implement`,
+  `test`, `refine`, `verify` and `commit`, an unknown key, and an envelope entry that is absolute,
+  escapes the project root, names the whole project or a wildcard pattern, or covers `.git`,
+  `.github`, `.claude`, `.codex`, `.session-flow.json`, `CLAUDE.md`, `AGENTS.md`, the work root or
+  the sequence view are refused as `invalid-policy`. `doctor` reports the refusal instead.
+- For a record the policy covers, `claim` is refused as `missing-authority` when one of its paths
+  lies outside both the record's `allowed_paths` and the envelope (`detail.stop`
+  `outside-envelope`), or when the tasks or items claimed under the policy's current
+  `authority.revision` have reached its capacity (`detail.stop` `capacity-exhausted`). A re-claim of
+  a counted identity spends nothing, and a new revision starts a new count. An accepted claim records
+  the policy as `claim.policy`: `autonomy`, `source` and `revision`.
+- For a record the policy covers, a `revise` or `transition` that adds a path to `allowed_paths`
+  needs a `correction`: the user's approval in their words, as in guided mode, or the policy's
+  provenance, `{"actor", "authority": {"source": "continuation-policy", "revision": <the policy's
+  authority.revision>}, "reason"}`, with every added path inside the envelope. Neither, a citation of
+  an older revision, or a citation with a path outside the envelope is refused as
+  `missing-authority`. A correction citing the policy is refused when no goal policy is in force or
+  the policy does not cover the record. Narrowing needs nothing.
+- `continuation-policy` is never the authority of an `accept`, a same-meaning decision or a
+  `takeover_claim`: each is refused as `missing-authority`.
+
+Records the policy does not cover keep guided behaviour, so a second session on the work root is
+not bound by the run's envelope or capacity; the coordinator checks scope with `policy --seq`. Turns
+are not observable here. A quoted approval is stored as sent: the runtime cannot tell who wrote it.
 
 ### Field ownership
 
@@ -506,6 +542,7 @@ clones can allocate the same `SEQ`.
 | `unsupported-runtime` | The interpreter is older than the supported floor. |
 | `invalid-request` | The request itself is malformed: an argument error (exit code 2), an unreadable input file, or an edit to a field only another command writes. |
 | `allocation-unavailable` | The identity registry the namespace allocates through cannot be read or written. No identity was taken. |
+| `invalid-policy` | The `continuation` policy names an unknown `autonomy`, or is a goal policy that is incomplete or malformed. The message names the field and the fix. |
 | `internal` | Unexpected failure; the diagnostic on stderr carries the traceback. |
 
 Every rejection happens before any file is written. A failed commit is not a rejection: it is a
@@ -524,6 +561,9 @@ text, which is written for a person and may be reworded.
   `limitations`.
 - `commands` — per family, its handler and whether it is available.
 - `errors` — the code-to-description map above.
+- `continuation` — `autonomy`, `valid` and `error`: whether the `continuation` policy is in a mode the
+  runtime knows and, in goal mode, well formed. `doctor` reports a malformed policy here and never
+  fails on it.
 
 The runtime floor is **Python 3.9 with the standard library only**. Below it, `doctor` returns
 `unsupported-runtime` with an explicit install instruction rather than a traceback. Machines without

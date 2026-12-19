@@ -348,6 +348,7 @@ HELPER_OWNED_METADATA = {
 }
 CAPTURE_RESERVED_METADATA = RESERVED_METADATA + ("task", "claim", "result", EVIDENCE_KEY, "corrections")
 PROVENANCE_SOURCES = ("auto", "provenance", "[auto]")
+POLICY_AUTHORITY_SOURCE = "continuation-policy"
 
 LIFECYCLE_CAPTURED = "captured"
 LIFECYCLE_ACCEPTED = "accepted"
@@ -524,6 +525,13 @@ def require_authority(decision, action: str) -> dict:
         raise MissingAuthorityError(
             f"`{source}` is provenance, not authority; {action} needs a decision actor and a trusted "
             "authority source",
+            action=action,
+            source=source,
+        )
+    if source.strip().lower() == POLICY_AUTHORITY_SOURCE:
+        raise MissingAuthorityError(
+            f"the continuation policy authorizes work under goal mode, never {action}: acceptance, "
+            "same-meaning decisions and takeovers stay with the user, so ask them and name their decision",
             action=action,
             source=source,
         )
@@ -1193,8 +1201,11 @@ REVISE_KEYS = REVISION_KEYS | frozenset({"metadata", "scope", "body", *SCOPE_DEC
 
 def revise(request: dict) -> dict:
     """Edit a record. A declared same-meaning decision carries acceptance across."""
+    from session_flow import policy
+
     path, current, payload = load_for_mutation(request, "revise", REVISE_KEYS)
     updated = apply_revision_edits(current, payload)
+    policy.check_widening(request, current, updated, payload.get("correction"))
     check_record_claim(request, current, updated)
     release_retired_claim(lifecycle_of(current), updated["metadata"])
     check = settle_scope(current, updated, scope_decision(payload))

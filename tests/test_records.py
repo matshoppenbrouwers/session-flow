@@ -37,6 +37,7 @@ COMMAND_FAMILIES = frozenset(
         "revise",
         "accept",
         "select",
+        "policy",
         "claim",
         "record-result",
         "transition",

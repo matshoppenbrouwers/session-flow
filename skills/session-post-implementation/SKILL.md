@@ -9,6 +9,8 @@ Execute this sequential workflow after completing a major feature or plan implem
 
 Open with one sentence saying what you are about to do and what it will produce.
 
+When the `continuation` policy in `.session-flow.json` sets `"autonomy": "goal"`, read `references/goal-mode.md` and apply it; otherwise nothing here changes.
+
 ## Workflow Configuration
 
 Before starting, use **AskUserQuestion** to let the user configure the workflow. Present both questions together at the start (not between steps).
