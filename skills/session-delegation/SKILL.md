@@ -9,6 +9,8 @@ Dispatch the named tasks of one work item, and nothing else.
 
 Open with one sentence saying what you are about to do and what it will produce.
 
+When the `continuation` policy in `.session-flow.json` sets `"autonomy": "goal"`, read `references/goal-mode.md` and apply it; otherwise nothing here changes.
+
 ## Non-Negotiables
 
 1. **An invocation carries explicit task IDs.** Every dispatch names a SEQ identity and the task IDs it may run. A work item holds tasks belonging to different decisions; being able to read one grants no permission to run it.

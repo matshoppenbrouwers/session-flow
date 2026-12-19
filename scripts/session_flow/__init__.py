@@ -69,6 +69,10 @@ class AllocationUnavailableError(SessionFlowError):
     code = "allocation-unavailable"
 
 
+class InvalidPolicyError(SessionFlowError):
+    code = "invalid-policy"
+
+
 ERROR_CODES = {
     UnsupportedFormatError.code: "envelope missing, duplicated, malformed, or of an unknown format version",
     StaleRevisionError.code: "the expected record revision does not match the stored one",
@@ -80,5 +84,6 @@ ERROR_CODES = {
     UnsupportedRuntimeError.code: "the interpreter is older than the supported floor",
     InvalidRequestError.code: "the request itself is malformed: unknown option, unreadable input file",
     AllocationUnavailableError.code: "the identity registry the namespace allocates through cannot be read or written",
+    InvalidPolicyError.code: "the continuation policy names an unknown autonomy, or is not a complete, well-formed goal policy",
     SessionFlowError.code: "unexpected failure; the diagnostic on stderr carries the traceback",
 }

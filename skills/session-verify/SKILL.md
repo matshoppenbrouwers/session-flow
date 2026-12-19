@@ -9,6 +9,8 @@ Produce evidence-based proof that a completed implementation matches its design 
 
 Open with one sentence saying what you are about to do and what it will produce.
 
+When the `continuation` policy in `.session-flow.json` sets `"autonomy": "goal"`, read `references/goal-mode.md` and apply it; otherwise nothing here changes.
+
 ## Core Principle
 
 **Never assume. Always cite.** Every claim in the output must cite a file path + line number, command output, test name, or log excerpt. Statements like "should work", "appears correct", or "likely functions as intended" are forbidden.

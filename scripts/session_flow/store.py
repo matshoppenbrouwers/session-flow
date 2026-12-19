@@ -38,7 +38,7 @@ from session_flow import (
     StaleRevisionError,
     UnsupportedFormatError,
 )
-from session_flow import allocation, records
+from session_flow import allocation, policy, records
 
 STATE_DIRECTORY = ".state"
 LOCK_DIRECTORY = "lock"
@@ -1231,7 +1231,32 @@ def require_command_payload(request: dict, valid: frozenset[str]) -> dict:
 
 def transition(request: dict) -> dict:
     payload = require_command_payload(request, TRANSITION_KEYS)
+    check_transition_widening(request, payload)
     return apply_operation(request, payload, "transition")
+
+
+def check_transition_widening(request: dict, payload: dict) -> None:
+    """Judge each `allowed_paths` edit of an existing record as `revise` judges one.
+
+    The record is read as stored now. If that is not the revision the change expects, planning
+    refuses the change as `stale-revision` before anything is written, so a judgement made on other
+    content never decides a write.
+    """
+    changes = payload.get("changes")
+    if not isinstance(changes, list):
+        return
+    work_root = Path(request["work_root"])
+    for change in changes:
+        if not isinstance(change, dict) or change.get("new"):
+            continue
+        metadata = change.get("metadata")
+        if not isinstance(metadata, dict) or ALLOWED_PATHS_FIELD not in metadata:
+            continue
+        path = record_path(work_root, records.parse_item_id(change.get("seq")), change.get("task"))
+        current = records.read_record(path)
+        widened = dict(current["metadata"], **{ALLOWED_PATHS_FIELD: metadata[ALLOWED_PATHS_FIELD]})
+        updated = dict(current, metadata=widened)
+        policy.check_widening(request, current, updated, payload.get("correction"))
 
 
 def record_target(request: dict, payload: dict) -> dict:
@@ -1497,7 +1522,9 @@ def require_claimable_lifecycle(current: dict, target: dict) -> None:
     )
 
 
-def claim_change(work_root: Path, current: dict, payload: dict, target: dict, coordinator: str) -> dict:
+def claim_change(
+    work_root: Path, current: dict, payload: dict, target: dict, coordinator: str, request: dict | None = None
+) -> dict:
     """Plan one bounded assignment, refusing it while another claim or a prerequisite stands.
 
     `allowed_paths` bounds this claim against the other live claims and nothing more.
@@ -1518,6 +1545,9 @@ def claim_change(work_root: Path, current: dict, payload: dict, target: dict, co
     require_claimable_lifecycle(current, target)
     check_prerequisites(work_root, records.record_name(target), current)
     check_write_scope(work_root, record_path(work_root, target["seq"], target["task"]), payload, actor)
+    stamp = None
+    if request is not None:
+        stamp = policy.check_claim(request, policy.goal_policy(request), current, target, payload)
     claim = {
         "actor": actor,
         "coordinator": coordinator,
@@ -1525,6 +1555,8 @@ def claim_change(work_root: Path, current: dict, payload: dict, target: dict, co
         "claimed_at": payload.get("claimed_at", now_stamp()),
         ALLOWED_PATHS_FIELD: payload.get(ALLOWED_PATHS_FIELD, []),
     }
+    if stamp is not None:
+        claim[policy.CLAIM_POLICY_FIELD] = stamp
     if takeover is not None:
         claim["reassigned_from"] = held.get("actor") if isinstance(held, dict) else None
         claim[TAKEOVER_RECORD_FIELD] = takeover
@@ -1555,7 +1587,8 @@ def claim(request: dict) -> dict:
         return replayed
     target = record_target(request, payload)
     current = records.read_record(record_path(work_root, target["seq"], target["task"]))
-    change = claim_change(work_root, current, payload, target, coordinator_name(payload))
+    policy.goal_policy(request)
+    change = claim_change(work_root, current, payload, target, coordinator_name(payload), request)
     return apply_operation(request, payload, "claim", [change])
 
 

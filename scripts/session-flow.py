@@ -41,6 +41,7 @@ DISPATCH = {
     "revise": "session_flow.store:revise",
     "accept": "session_flow.store:accept",
     "select": "session_flow.views:select",
+    "policy": "session_flow.policy:report",
     "claim": "session_flow.store:claim",
     "record-result": "session_flow.store:record_result",
     "transition": "session_flow.store:transition",
@@ -51,6 +52,7 @@ DISPATCH = {
     "restore": "session_flow.store:restore",
 }
 STORAGE_REPORT_HOOK = "session_flow.store:work_root_report"
+CONTINUATION_REPORT_HOOK = "session_flow.policy:doctor_report"
 
 RUNTIME_LIMITATIONS = (
     "9p and DrvFs write caching can lose recently written records on hard power loss.",
@@ -260,7 +262,7 @@ def storage_report(request):
 def doctor(request):
     from session_flow import ERROR_CODES, RECORD_FORMAT_VERSION
 
-    return {
+    report = {
         "protocol": PROTOCOL_VERSION,
         "plugin_version": plugin_version(),
         "record_format": RECORD_FORMAT_VERSION,
@@ -275,6 +277,10 @@ def doctor(request):
         "commands": command_availability(),
         "errors": dict(ERROR_CODES),
     }
+    continuation = resolve_handler(CONTINUATION_REPORT_HOOK)
+    if continuation is not None:
+        report["continuation"] = continuation(request)
+    return report
 
 
 def run(request):

@@ -9,6 +9,8 @@ Select, claim, and execute one bounded unit of accepted work.
 
 Open with one sentence saying what you are about to do and what it will produce.
 
+When the `continuation` policy in `.session-flow.json` sets `"autonomy": "goal"`, read `references/goal-mode.md` and apply it; otherwise nothing here changes.
+
 ## Non-Negotiables
 
 1. **Selection comes from `select`, never from a file.** The sequence at `paths.sequence` is generated output: read it to see the backlog, never to pick from it, and never edit it. `select` returns one candidate and the eligibility reasons for everything it considered, and it starts nothing.

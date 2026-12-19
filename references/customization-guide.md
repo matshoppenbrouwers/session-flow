@@ -51,6 +51,30 @@ When the shared root is cloned in more than one place, or cloud sessions capture
 
 `/session-init` asks once whether the work root is tracked in the repository or lives in its own private repository, and acts on the answer. That decision belongs to the root, not to each repository that binds to it — a repository joining a shared root inherits it. See [work-item-contract.md](work-item-contract.md) for the record format and [runtime-integration.md](runtime-integration.md) for how a skill reaches the runtime.
 
+### Continuation and goal mode
+
+The optional `continuation` object says how far a run may go without coming back to you. Its
+`autonomy` key picks the mode. `guided`, the default when the key is absent, keeps every skill's own
+stop points; the guided policy keys are described in `/session-next`, under Continuation Over Several
+Units. `goal` lets a coordinator carry accepted work to a verified result under a scope, a capacity
+in items, tasks and turns, and a path envelope, and stop only at named hard stops:
+
+```json
+"continuation": {
+  "autonomy": "goal",
+  "authority": {"source": "maintainer-standing-policy", "revision": "2026-12-19T09:00:00Z"},
+  "scope": {"seq": ["SEQ-042"], "actions": ["implement", "test", "refine", "verify", "commit"]},
+  "capacity": {"tasks": 8, "turns": 40},
+  "envelope": ["src/feature/**", "tests/feature/**"],
+  "stop_conditions": []
+}
+```
+
+The runtime validates a goal policy and enforces its envelope and capacity; `policy` prints what is
+in force and what is spent. Change the `authority.revision` whenever you change the policy: a new
+revision renews the capacity. The full shape, the hard stops and the `/goal` condition are in
+[goal-mode.md](goal-mode.md).
+
 ### Conventions and lessons format
 
 Both files are one rule per line, `rule — reason`, ~140 characters. The reason is mandatory — without it, design either treats the rule as gospel or ignores it. Anything that needs more than one line is an architecture decision and belongs in `architecture/decisions.md` instead.

@@ -224,6 +224,8 @@ These checks do not establish that a feature works. Verification still needs tes
 
 Declared paths are coordination checks, not a filesystem sandbox: the runtime does not intercept an agent's file writes. Instructions also govern reviewing changed scope, judging stale claims, checking remaining session capacity and deciding when to continue. `/session-next` defaults to one bounded unit; further work needs authority covering continuation. See the [work-item contract](references/work-item-contract.md) for the precise limits.
 
+**Goal mode.** Setting `"autonomy": "goal"` in the `continuation` policy of `.session-flow.json` lets a strong coordinator carry accepted work to a verified result without stopping between steps: it dispatches each wave, runs post-implementation and verification, and takes the next item the policy allows. The policy names the scope, a capacity in items, tasks and turns, and a path envelope inside which `allowed_paths` may be widened without asking. The runtime validates the policy and enforces the envelope and the capacity. Acceptance, delivery and release actions stay with you, and the run stops at named hard stops. In Claude Code the coordinator generates a `/goal` condition from the records. See [Goal Mode](references/goal-mode.md).
+
 `session-init` wires a `<!-- session-flow:sequence -->` block into your `CLAUDE.md` and `AGENTS.md` so "implement the next task" works without naming a file. Pair grooming with the built-in `/loop` for hands-off upkeep:
 
 ```
@@ -363,6 +365,7 @@ session-flow stores work records and curated lessons; it does not bundle convers
 - [Sequence Grammar](references/sequence-grammar.md) - What `render` emits, token by token
 - [Runtime Integration](references/runtime-integration.md) - Protocol, error codes, measured limitations
 - [Customization Guide](references/customization-guide.md) - Override agents, paths, test runners, release tooling
+- [Goal Mode](references/goal-mode.md) - Autonomous coordination under a goal policy, its hard stops, and the `/goal` condition
 
 ## Contributing
 
