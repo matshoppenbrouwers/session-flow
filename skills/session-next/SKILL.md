@@ -97,9 +97,9 @@ runtime project root for record commands. Resume preserves existing work and ver
 When using a separately authored oracle, follow [Materialize acceptance tests in the assigned workspace](../../references/git-workflow.md#materialize-acceptance-tests-in-the-assigned-workspace)
 before execution; verify its identity and that the test command inspects this source checkout.
 
-1. Read the record's scope region and every file it names before changing anything.
+1. Work from the record's scope region, reading the files it names as the change needs them.
 2. Implement inside `allowed_paths` only. If the work needs a path outside them, stop and report: the scope is wrong, and widening it is a decision, not a detail. When the user approves the widening, follow the widening sequence in `/session-delegation`: `revise` changes `allowed_paths` with the approval quoted in its `correction` field, then the same actor re-claims with the full new list, because a claim replaces the previous claim's paths.
-3. Add the regression test that pins the accepted criterion — one focused test, in the existing test module where one exists, covering the decision logic rather than the framework. Where the project's own CLAUDE.md states a testing rule, that rule wins.
+3. Add the regression test that pins the accepted criterion — one focused test, in the existing test module where one exists, covering the decision logic rather than the framework. For a small, reversible change that an existing test already exercises, extend that test or rely on it: a test that re-derives the implementation's own values passes whatever the behaviour is and proves nothing. Where the project's own CLAUDE.md states a testing rule, that rule wins.
 4. Run the record's named Test command and keep its output; Step 5 records it.
 
 When the user widened the unit to several task IDs, hand them to `/session-delegation` instead of running them here: pass the SEQ identity and the explicit task IDs. Delegation dispatches those IDs and their permitted prerequisite closure, and nothing else in the item.

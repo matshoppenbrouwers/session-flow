@@ -67,7 +67,7 @@ test, say so and leave it for the user.
 
 ## Constraints
 
-- **Preserve ALL functionality** -- simplification must not change behavior
+- **Preserve all functionality** -- simplification must not change behavior
 - **Stay within the diff** -- do not refactor code that was not recently modified
 - **Do not add docstrings or comments** to unchanged code
 - **Do not change public APIs** -- function signatures visible to callers stay the same (unless removing a dead parameter)

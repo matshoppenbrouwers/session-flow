@@ -185,7 +185,7 @@ Then run `render`. Never write progress into a generated view.
 ### Step 6: Optional Quality Gates
 
 For consequential tasks (P1, several files), optionally run after completion:
-- `code-simplifier:code-simplifier` agent for cleanup
+- `code-simplifier` agent for cleanup, resolved as `/session-post-implementation` Step 1 resolves it
 - `code-reviewer` agent for review
 
 ### Step 7: Report
@@ -241,11 +241,10 @@ The coordinator has verified discovery/import paths, including any root derived 
 resolve to this source checkout. Report a changed oracle or mismatched target before proceeding.
 
 ## Workflow
-1. Read all referenced files first
-2. Read the oracle tests to understand what the task must satisfy
-3. Implement the changes
-4. Run the test command and verify it passes
-5. Report against {SEQ-NNN}/{TASK-ID}: files changed, test results, issues.
+1. Read the oracle tests to understand what the task must satisfy
+2. Implement the changes
+3. Run the test command and verify it passes
+4. Report against {SEQ-NNN}/{TASK-ID}: files changed, test results, issues.
    Do not mark the task complete — the coordinator records its result.
 ```
 

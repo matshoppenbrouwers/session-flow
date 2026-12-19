@@ -56,7 +56,7 @@ criteria.
 
 **Question 2: Add-ons** (ask for every preset, because Simplify is off in all of them)
 
-Show the steps NOT included in their chosen scope as add-on options.
+Show the steps not included in their chosen scope as add-on options.
 
 Use AskUserQuestion:
 - question: "Want to add any extra steps?"
@@ -207,7 +207,7 @@ Run one review, then at most two fix-and-re-review rounds per work unit. Stop ea
 **Resolve the reference paths first (both modes).** The subagent starts in the project CWD and cannot resolve paths relative to the plugin, so *this* skill resolves them and passes absolute paths:
 
 - Use `${CLAUDE_PLUGIN_ROOT}` when it is set — the references are at `${CLAUDE_PLUGIN_ROOT}/skills/security-liability-audit/references/`.
-- Otherwise derive the plugin root from this file's own absolute path (`.../skills/session-post-implementation/SKILL.md` → two levels up), or locate the installed plugin (e.g. `~/.claude/plugins/**/session-flow/`).
+- Otherwise derive the plugin root from this file's own absolute path (`.../skills/session-post-implementation/SKILL.md` → two levels up). Never search the filesystem for an installed copy: one found that way may be another version.
 - If neither resolves, say so and continue in degraded mode: the auditor works from its own built-in checklist summaries.
 
 **Mode A — Sub-agent (default):**
@@ -266,9 +266,9 @@ Detect and use the project's test runner:
 - Fall back to: `pytest` / `npm test` / `cargo test` / `go test` as appropriate
 
 **If tests fail:**
-1. Fix the failing tests
+1. Fix the cause in the implementation. Never edit an acceptance test that `test-author` wrote to make it pass; a test that looks wrong goes to the user
 2. Re-run until all pass
-3. Do NOT proceed to documentation until tests are green
+3. Do not proceed to documentation until tests are green
 
 **Phase exit criterion:** full test suite returns zero failures. The exact command + pass/fail counts must be captured in the final commit message or a note to the user. "Tests probably pass" is not acceptable — show the output.
 
