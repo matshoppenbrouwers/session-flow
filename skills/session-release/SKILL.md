@@ -276,7 +276,9 @@ record that result. A later authorized publication must acquire or resume a live
 claim, inspect interrupted state, refresh the target and revalidate any advanced candidate before
 acting. Keep submitted-to-canonical mappings for squash/rebase. Publication and remaining
 reconciliation have separate outcomes, and source workspace retirement requires confirmed
-integration, a stopped writer and accounted-for unfinished work.
+integration, a stopped writer and accounted-for unfinished work. The runtime's read-only
+`integrated` and `retire` commands check these (see `references/workspace-awareness.md`); `retire`
+only reports, and removal stays a separately authorised step.
 
 ## Execution Notes
 
