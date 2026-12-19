@@ -204,6 +204,7 @@ hand.
 | `reconcile` | Finish known partial operations; stop on unexplained divergence. |
 | `backup` | Verify the configured work-root remote and push. |
 | `restore` | Check the work root out from that remote. |
+| `integrated` | Check whether a tested revision landed in a target branch, by a ladder of read-only Git checks. Never fetches or mutates. |
 
 ### Payloads: `schema`
 

@@ -50,6 +50,7 @@ DISPATCH = {
     "reconcile": "session_flow.store:reconcile",
     "backup": "session_flow.store:backup",
     "restore": "session_flow.store:restore",
+    "integrated": "session_flow.integration:integrated",
 }
 STORAGE_REPORT_HOOK = "session_flow.store:work_root_report"
 CONTINUATION_REPORT_HOOK = "session_flow.policy:doctor_report"
