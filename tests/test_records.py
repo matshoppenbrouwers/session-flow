@@ -46,6 +46,7 @@ COMMAND_FAMILIES = frozenset(
         "reconcile",
         "backup",
         "restore",
+        "integrated",
     }
 )
 TAXONOMY = frozenset(

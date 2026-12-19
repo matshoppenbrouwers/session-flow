@@ -175,7 +175,8 @@ With the live integration claim, perform these checks before merging or publishi
    merges. If the repository requires squash or rebase, perform it in the integration workspace,
    preserve the submitted heads, and record their mapping to the canonical result commits in each
    source task's `assignment.integrated_as`. Never rewrite another writer's active branch. Record
-   the integrated head and tested revision.
+   the integrated head and tested revision. After fetching, the read-only `integrated` command
+   checks that a task's tested revision landed in the target, including after a squash or rebase.
 
 Before an authorized push, refresh the target observation. If the remote advanced, stop using
 the old candidate, incorporate the new canonical history under the assignment, and revalidate
