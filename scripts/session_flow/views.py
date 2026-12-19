@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 from session_flow import InvalidIdentityError, InvalidRequestError
-from session_flow import store
+from session_flow import board, store
 from session_flow.records import (
     DEFAULT_ORDER,
     DEFAULT_PRIORITY,
@@ -549,7 +549,7 @@ def render_sequence(items: list[dict], parked: list[dict] = ()) -> str:
     return "\n".join(lines) + "\n"
 
 
-def task_records(directory: Path) -> list[dict]:
+def task_records(directory: Path, keep_records: bool = False) -> list[dict]:
     tasks_directory = directory / TASKS_DIRECTORY
     if not tasks_directory.is_dir():
         return []
@@ -557,20 +557,25 @@ def task_records(directory: Path) -> list[dict]:
     tasks = []
     for index, path in enumerate(files, start=1):
         record = read_record(path)
-        tasks.append(
-            {
-                "task": record["identity"].get("task", path.stem),
-                "index": index,
-                "lifecycle": lifecycle_of(record),
-                "acceptance": acceptance_status(record),
-                "path": str(path),
-            }
-        )
+        task = {
+            "task": record["identity"].get("task", path.stem),
+            "index": index,
+            "lifecycle": lifecycle_of(record),
+            "acceptance": acceptance_status(record),
+            "path": str(path),
+        }
+        if keep_records:
+            task["record"] = record
+        tasks.append(task)
     return tasks
 
 
-def load_items(request: dict) -> list[dict]:
-    """Read every work item from the work root, deriving task indexes and counts."""
+def load_items(request: dict, keep_records: bool = False) -> list[dict]:
+    """Read every work item from the work root, deriving task indexes and counts.
+
+    `keep_records` also keeps each parsed record under `record`, for the board view, which
+    reads the same records the sequence view does rather than parsing them a second time.
+    """
     work_root = Path(request["work_root"])
     if not work_root.is_dir():
         raise InvalidIdentityError(
@@ -586,7 +591,7 @@ def load_items(request: dict) -> list[dict]:
         item = view_fields(record["metadata"], record["identity"]["seq"])
         item["lifecycle"] = lifecycle_of(record)
         item["acceptance"] = acceptance_status(record)
-        tasks = task_records(directory)
+        tasks = task_records(directory, keep_records)
         item["tasks"] = tasks
         item["task_counts"] = {
             "total": len(tasks),
@@ -594,6 +599,8 @@ def load_items(request: dict) -> list[dict]:
         }
         item["path"] = str(directory / INTENT_FILE)
         item["directory"] = str(directory)
+        if keep_records:
+            item["record"] = record
         items.append(item)
     return items
 
@@ -650,8 +657,11 @@ def render(request: dict, touched: set | None = None) -> dict:
     by re-deriving every entry through `render_sequence`.
     `touched` names the `SEQ` identities whose task views to render; `None` renders every item's.
     A view whose text is unchanged is left alone and absent from `written`.
+    The HTML board is written only when the request asks for it or `paths.board` is configured,
+    and is reported under `board`, never in `generated` or `written`, so no operation commits it.
     """
-    items = load_items(request)
+    wanted_board = board.board_path(request) is not None
+    items = load_items(request, keep_records=wanted_board)
     listed = [item for item in items if item["lifecycle"] in OPEN_STATES]
     parked = [item for item in items if item["lifecycle"] == "deferred"]
     targets = [(Path(request["sequence_path"]), render_sequence(listed, parked))]
@@ -665,12 +675,15 @@ def render(request: dict, touched: set | None = None) -> dict:
         for path, text in targets
         if write_generated(path, text)
     ]
-    return {
+    result = {
         "sequence": str(request["sequence_path"]),
         "generated": [str(path) for path, _ in targets],
         "items": len(items),
         "written": written,
     }
+    if wanted_board:
+        result["board"] = board.write_board(request, items, write_generated)
+    return result
 
 
 def acceptance_reason(status: dict) -> str | None:

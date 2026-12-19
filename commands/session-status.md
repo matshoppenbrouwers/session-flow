@@ -38,7 +38,10 @@ python3 -B "$ENTRYPOINT" --project-root "$PROJECT_ROOT" select
 ```
 
 `render` rewrites `paths.sequence` and one `tasks/_index.md` per item that has task records, so what
-you report is current. It changes no record. `select` returns one `candidate` and a `considered`
+you report is current. It changes no record. When the user wants to see the backlog rather than read
+a report, run `render --html` instead: it also writes the read-only HTML board and returns its path
+as `result.board.path`. Give the user that path to open in a browser. A project that sets
+`paths.board` gets the board from a plain `render`, and after every write. `select` returns one `candidate` and a `considered`
 entry for every work item — its `seq`, `lifecycle`, `eligible`, and the reasons it is not — plus an
 `eligible` count. Neither command starts anything: reading a candidate is not a claim.
 
@@ -111,6 +114,7 @@ Output exactly this structure. Fixed fields, no substitutions.
 **Backlog:** {total} items · {eligible} eligible · {active} active · {captured} captured · {auto} auto
 **Work root:** {storage.work_root}
 **Sequence file:** {storage.sequence_path}
+**Board:** {result.board.path from render, or "not rendered — run render --html"}
 
 **Next:** {recommended action — see Step 7}
 ```

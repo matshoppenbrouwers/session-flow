@@ -58,6 +58,7 @@ python3 /abs/path/to/scripts/session-flow.py revise --project-root /abs/path/to/
 | `--namespace` | The namespace UUID the addressed records must belong to. A mismatch is `invalid-identity`. |
 | `--seq` | Work-item identity, `SEQ-NNN`. |
 | `--task` | Task identity within that item, such as `A1`. |
+| `--html` | `render` only: also write the HTML backlog board. Refused as `invalid-request` on any other command. |
 | `--input` | Path to the JSON payload of a mutation. |
 
 Every mutation payload carries the expected record revisions, the requested changes, and
@@ -67,7 +68,8 @@ passed to a shell, and no record content is executed by any command. Free text r
 only as JSON through `--input`.
 
 Paths resolve from `.session-flow.json`: `paths.work` (default `_devdocs/work`) and `paths.sequence`
-(default `_devdocs/SEQUENCE.md`).
+(default `_devdocs/SEQUENCE.md`). `paths.board` is optional and has no default; see
+[The backlog board](#the-backlog-board).
 
 ## Canonical state, views and backup
 
@@ -196,7 +198,7 @@ hand.
 | `claim` | Record a bounded assignment and move an `accepted` record to `active`. It does not run or schedule that assignment. |
 | `record-result` | Record a scoped result. On a task, `passed` closes it and `blocked` blocks it. |
 | `transition` | Apply a lifecycle transition. |
-| `render` | Regenerate the sequence view and task views. Output is read-only, never an authority. |
+| `render` | Regenerate the sequence view and task views, and with `--html` the backlog board. Output is read-only, never an authority. |
 | `import` | One-way transformation of an existing `SEQUENCE.md` into work items. There is no dual-format mutation path. |
 | `reconcile` | Finish known partial operations; stop on unexplained divergence. |
 | `backup` | Verify the configured work-root remote and push. |
@@ -340,6 +342,46 @@ and the result names the file.
 
 After a write, the runtime renders the sequence view and the task views of the items the operation
 touched. A view whose text is unchanged is not rewritten. `render` still re-renders every view.
+When `paths.board` is set, the backlog board is rewritten after every write as well, and no
+operation commits it.
+
+### The backlog board
+
+`render --html` writes a read-only HTML view of the work root: one self-contained file, by default
+`board.html` beside `paths.sequence` (`_devdocs/board.html`). Open it straight from disk. It holds
+a board with one column per lifecycle (captured, accepted, active with blocked, done with
+cancelled) and a Parked section for deferred items, as the sequence view has; a list with filter
+and sort by state, priority, item kind (compact or with tasks), origin and last change; search on
+`/`; and light and dark themes. Selecting an item shows its scope and `intent.md` body, links to
+`intent.md`, `spec.md` and `plan.md` when they exist, its task records with their `depends_on`
+order and `allowed_paths`, the live claim (actor and time), the result, each evidence entry with
+its result and whether it was gathered against the current scope fingerprint, and the delivery
+receipt. Instead of editing, it offers the command to run next, such as
+`/session-delegation SEQ-042 A1 A2` for tasks that are ready or `/session-verify SEQ-042` once every
+task is done, with a button that copies it. The page never writes a record.
+
+The board is built from the same loaded records as the sequence view. The same records give the
+same bytes: the page carries no time of rendering and no absolute path, and its links are relative
+to the board's own directory. It makes no network request: its stylesheet, script and data are
+inline, and a Content-Security-Policy allows exactly that stylesheet and script by hash:
+
+```
+default-src 'none'; script-src 'sha256-…'; style-src 'sha256-…'; img-src 'none'; base-uri 'none'; form-action 'none'
+```
+
+Record text is shown as text, never as markup, and no record value becomes a link.
+
+The `render` result reports the board under `board`: `path`, `written` and `digest`, or `written:
+false` with a `reason` when it could not be written. A board that cannot be written never fails the
+command, and it is never listed in `generated` or `written`, so no operation commits it.
+
+To keep the board current, set `paths.board` in `.session-flow.json` to a project-relative path,
+such as `"board": "_devdocs/board.html"`. Every `render` and every write (capture, revise, accept,
+claim, record-result, transition, reconcile and import) then rewrites it. Turn on **Live** in the
+page to reload it every five seconds and watch a run as results are recorded. Without `paths.board`,
+no command other than `render --html` writes a board. The page changes on every write, so keep it
+out of history: add its path to `.gitignore`, and place it outside the work root, or ignore it
+there, so that it does not show as an untracked change in the work root.
 
 A commit that fails does not undo the write. The records and views stay on disk, and the result
 carries `committed: false` and a `reason`. When Git rejects the add or the commit, or a file changed,
