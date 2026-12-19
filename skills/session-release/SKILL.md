@@ -116,7 +116,7 @@ an exact release source, and a build from another revision cannot satisfy this c
 
 Print the build command(s) and ask: "Run the build and let me know when it's done."
 
-**Do NOT run builds automatically** -- they often need environment setup, signing keys, or manual oversight.
+**Do not run builds automatically** -- they often need environment setup, signing keys, or manual oversight.
 
 **Phase exit criterion:** user has explicitly confirmed build completion. Do not proceed to Step 4 on silence or assumed-done.
 

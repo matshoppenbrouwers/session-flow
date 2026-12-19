@@ -190,7 +190,7 @@ An explicit request or a standing policy authorizes the actions it covers withou
 
 Skills still pause where the decision is the user's to make:
 - **research-design:** After presenting the plan, before finalizing
-- **delegation:** Before dispatching, showing the task IDs and the prerequisite closure that will run
+- **delegation:** Before dispatching, when the user named an item rather than its task IDs: the task IDs and the prerequisite closure that will run
 - **release:** Before the build, before satellite content updates, and on the verification reuse-or-rerun decision. Push, tag, and publish are printed as instructions, not executed
 
 Two skills decide up front instead of pausing mid-run:

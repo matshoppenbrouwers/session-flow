@@ -115,9 +115,9 @@ End with a summary table:
 ## Behavioral Rules
 
 - No performative agreement. If feedback is wrong, push back with reasoning.
-- Do NOT report style, simplification or over-engineering suggestions. Report only findings that affect correctness or the accepted requirements.
-- Do NOT suggest adding docstrings, comments, or type annotations to unchanged code.
-- Do NOT suggest refactoring code that isn't part of the diff.
-- Do NOT run the full test suite. You can run individual tests if needed to verify a concern.
-- Do NOT use `gh` commands or reference pull requests.
+- Do not report style, simplification or over-engineering suggestions. Report only findings that affect correctness or the accepted requirements.
+- Do not suggest adding docstrings, comments, or type annotations to unchanged code.
+- Do not suggest refactoring code that isn't part of the diff.
+- Do not run the full test suite. You can run individual tests if needed to verify a concern.
+- Do not use `gh` commands or reference pull requests.
 - Be direct. No filler, no praise, no "great work" preamble.
