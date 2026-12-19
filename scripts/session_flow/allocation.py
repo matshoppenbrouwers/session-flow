@@ -28,12 +28,13 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable, cast
 
 from session_flow import (
     AllocationUnavailableError,
     InvalidIdentityError,
     InvalidRequestError,
+    SessionFlowError,
     UnsupportedFormatError,
 )
 
@@ -65,7 +66,7 @@ def item_id(number: int) -> str:
     return "SEQ-%03d" % number
 
 
-def git(work_root: Path, arguments: list, text_input=None):
+def git(work_root: Path, arguments: list[str], text_input: str | None = None) -> subprocess.CompletedProcess[str] | None:
     """Run git without a terminal prompt, so a missing credential fails instead of waiting."""
     try:
         return subprocess.run(
@@ -81,16 +82,16 @@ def git(work_root: Path, arguments: list, text_input=None):
         return None
 
 
-def succeeded(completed) -> bool:
+def succeeded(completed: subprocess.CompletedProcess[str] | None) -> bool:
     return completed is not None and completed.returncode == 0
 
 
-def git_value(work_root: Path, arguments: list, text_input=None):
+def git_value(work_root: Path, arguments: list[str], text_input: str | None = None) -> str | None:
     completed = git(work_root, arguments, text_input)
-    return completed.stdout.strip() if succeeded(completed) else None
+    return completed.stdout.strip() if completed is not None and succeeded(completed) else None
 
 
-def diagnostic(completed) -> str:
+def diagnostic(completed: subprocess.CompletedProcess[str] | None) -> str:
     """One line saying why a git command failed, preferring the remote's own refusal."""
     if completed is None:
         return "git is not installed or did not answer in time"
@@ -102,7 +103,7 @@ def diagnostic(completed) -> str:
     return lines[0] if lines else "no diagnostic"
 
 
-def valid_ref(value) -> bool:
+def valid_ref(value: JSONValue) -> bool:
     if not isinstance(value, str) or not REF_RE.fullmatch(value) or ".." in value:
         return False
     if value.startswith(REFUSED_REF_PREFIXES):
@@ -110,7 +111,7 @@ def valid_ref(value) -> bool:
     return not any(part.endswith((".", ".lock")) for part in value.split("/"))
 
 
-def parse_binding(value, valid: frozenset, error) -> dict:
+def parse_binding(value: JSONValue, valid: frozenset[str], error: type[SessionFlowError]) -> RegistryBinding:
     if not isinstance(value, dict):
         raise error(
             "`allocation` must be \"local\" or an object such as "
@@ -137,13 +138,14 @@ def parse_binding(value, valid: frozenset, error) -> dict:
             f"such as {DEFAULT_REF}, outside refs/tags, refs/remotes and refs/pull",
             ref=ref,
         )
-    return {"remote": remote, "ref": ref}
+    # `valid_ref` accepted `ref` as a str just now.
+    return {"remote": remote, "ref": cast("str", ref)}
 
 
 def parse_setting(value: JSONValue) -> str | RegistryBinding | None:
     """The setting stored in namespace.json: a registry binding, "local", or None when it says nothing."""
     if value is None or value == LOCAL:
-        return value
+        return cast("str | None", value)  # None, or equal to the str "local"
     return parse_binding(value, SETTING_KEYS, InvalidIdentityError)
 
 
@@ -160,7 +162,7 @@ def binding_on_default_branch(work_root: Path, namespace: str, filename: str) ->
     for head in sorted(heads.split()):
         shown = git_value(work_root, ["cat-file", "blob", f"{head}:{prefix}{filename}"])
         try:
-            document = json.loads(shown) if shown else None
+            document: JSONValue = json.loads(shown) if shown else None
             if isinstance(document, dict) and document.get("namespace") == namespace:
                 setting = parse_setting(document.get("allocation"))
                 if isinstance(setting, dict):
@@ -175,7 +177,8 @@ def parse_request(value: JSONValue) -> tuple[RegistryBinding | None, int]:
     if value == LOCAL:
         return None, 0
     binding = parse_binding(value, REQUEST_KEYS, InvalidRequestError)
-    floor = value.get("floor", 0)
+    # `parse_binding` refused anything but an object just now.
+    floor = cast("dict[str, JSONValue]", value).get("floor", 0)
     if type(floor) is not int or not 0 <= floor <= HIGHEST_NUMBER:
         raise InvalidRequestError(
             "`allocation.floor` must be a whole number: the highest identity number already in use "
@@ -191,7 +194,7 @@ def ids_on_refs(work_root: Path) -> set[str]:
     if prefix is None:
         return set()
     tips = git_value(work_root, ["for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes"])
-    found = set()
+    found: set[str] = set()
     for tip in sorted(set((tips or "").split())):
         tree = f"{tip}:{prefix.rstrip('/')}"
         listed = git_value(work_root, ["ls-tree", "--full-tree", "-d", "--name-only", tree])
@@ -202,7 +205,7 @@ def ids_on_refs(work_root: Path) -> set[str]:
     return found
 
 
-def unavailable(binding: dict, reason: str) -> AllocationUnavailableError:
+def unavailable(binding: RegistryBinding, reason: str) -> AllocationUnavailableError:
     return AllocationUnavailableError(
         f"cannot reserve an identity: {reason}. This namespace allocates through {binding['ref']} on "
         f"the remote {binding['remote']}, so no identity was taken and nothing was written. Put "
@@ -212,11 +215,11 @@ def unavailable(binding: dict, reason: str) -> AllocationUnavailableError:
     )
 
 
-def tracking_ref(binding: dict) -> str:
+def tracking_ref(binding: RegistryBinding) -> str:
     return TRACKING_PREFIX + binding["remote"]
 
 
-def fetch_registry(work_root: Path, binding: dict):
+def fetch_registry(work_root: Path, binding: RegistryBinding) -> subprocess.CompletedProcess[str] | None:
     """Fetch the registry into its own tracking ref, leaving FETCH_HEAD to the user where Git allows."""
     refspec = f"+{binding['ref']}:{tracking_ref(binding)}"
     arguments = ["fetch", "--no-tags", "--no-write-fetch-head", binding["remote"], refspec]
@@ -227,7 +230,7 @@ def fetch_registry(work_root: Path, binding: dict):
     return fetched
 
 
-def remote_tip(work_root: Path, binding: dict):
+def remote_tip(work_root: Path, binding: RegistryBinding) -> str | None:
     """The registry commit on the remote, present locally, or None when the ref does not exist yet."""
     remote, ref = binding["remote"], binding["ref"]
     located = git(work_root, ["remote", "get-url", remote])
@@ -243,7 +246,7 @@ def remote_tip(work_root: Path, binding: dict):
             "would be written where no other clone reads it",
         )
     listed = git(work_root, ["ls-remote", "--refs", remote, ref])
-    if not succeeded(listed):
+    if listed is None or not succeeded(listed):
         raise unavailable(binding, f"the remote did not answer ({diagnostic(listed)})")
     tips = [line.split()[0] for line in listed.stdout.splitlines() if line.split()[1:] == [ref]]
     if not tips:
@@ -255,11 +258,12 @@ def remote_tip(work_root: Path, binding: dict):
     return tips[0]
 
 
-def read_registry(work_root: Path, binding: dict, tip: str, namespace: str) -> int:
+def read_registry(work_root: Path, binding: RegistryBinding, tip: str, namespace: str) -> int:
     """The highest identity number the registry commit records for this namespace."""
     shown = git(work_root, ["cat-file", "blob", f"{tip}:{REGISTRY_FILE}"])
     if shown is None:
         raise unavailable(binding, diagnostic(shown))
+    document: JSONValue
     try:
         document = json.loads(shown.stdout) if succeeded(shown) else None
     except ValueError:
@@ -292,7 +296,7 @@ def read_registry(work_root: Path, binding: dict, tip: str, namespace: str) -> i
     return highest
 
 
-def registry_commit(work_root: Path, namespace: str, highest: int, parent, message: str):
+def registry_commit(work_root: Path, namespace: str, highest: int, parent: str | None, message: str) -> str | None:
     """Write the registry commit into the object store, touching neither the index nor the worktree."""
     document = {"format": REGISTRY_FORMAT, "namespace": namespace, "highest": highest}
     text = json.dumps(document, indent=2, sort_keys=True) + "\n"
@@ -304,7 +308,7 @@ def registry_commit(work_root: Path, namespace: str, highest: int, parent, messa
     return git_value(work_root, arguments) or git_value(work_root, FALLBACK_IDENTITY + arguments)
 
 
-def push_registry(work_root: Path, binding: dict, commit: str):
+def push_registry(work_root: Path, binding: RegistryBinding, commit: str) -> subprocess.CompletedProcess[str] | None:
     """Push without force: the remote accepts the commit only when it extends the current tip.
 
     The pre-push hook is skipped because the commit carries no project content to check.
@@ -313,11 +317,13 @@ def push_registry(work_root: Path, binding: dict, commit: str):
     return git(work_root, ["push", "--porcelain", "--no-verify", binding["remote"], refspec])
 
 
-def remember(work_root: Path, binding: dict, commit: str) -> None:
+def remember(work_root: Path, binding: RegistryBinding, commit: str) -> None:
     git(work_root, ["update-ref", tracking_ref(binding), commit])
 
 
-def advance(work_root: Path, namespace: str, binding: dict, floor: int, take: int, message) -> dict:
+def advance(
+    work_root: Path, namespace: str, binding: RegistryBinding, floor: int, take: int, message: Callable[[int], str]
+) -> RegistryState:
     """Raise the registry to `floor`, and `take` identities above it when reserving.
 
     The push is the compare-and-swap. When it fails and the remote tip has moved,
@@ -346,10 +352,11 @@ def advance(work_root: Path, namespace: str, binding: dict, floor: int, take: in
                 f"check `highest` in the registry at {binding['ref']} and the item directories of this clone",
                 highest=highest,
             )
-        state = dict(binding, mode=REGISTRY, highest=highest, attempts=attempt)
+        # `binding` holds exactly `remote` and `ref`, so with these keys `state` is a `RegistryState`.
+        state = {**binding, "mode": REGISTRY, "highest": highest, "attempts": attempt}
         if tip is not None and highest == registered:
             remember(work_root, binding, tip)
-            return dict(state, commit=tip, changed=False)
+            return cast("RegistryState", {**state, "commit": tip, "changed": False})
         text = f"{message(highest)}Nonce: {uuid.uuid4()}\n"
         commit = registry_commit(work_root, namespace, highest, tip, text)
         if commit is None:
@@ -357,7 +364,7 @@ def advance(work_root: Path, namespace: str, binding: dict, floor: int, take: in
         pushed = push_registry(work_root, binding, commit)
         if succeeded(pushed):
             remember(work_root, binding, commit)
-            return dict(state, commit=commit, changed=True)
+            return cast("RegistryState", {**state, "commit": commit, "changed": True})
         latest = remote_tip(work_root, binding)
         if latest == tip:
             raise unavailable(binding, f"the remote refused the push ({diagnostic(pushed)})")

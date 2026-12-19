@@ -29,7 +29,7 @@ import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterable, cast
 
 from session_flow import (
     RECORD_FORMAT_VERSION,
@@ -123,6 +123,7 @@ def strip_json_fence(block: str) -> str:
 
 def parse_metadata(text: str) -> JSONObject:
     payload = strip_json_fence(find_region(text, META_REGION))
+    metadata: JSONValue
     try:
         metadata = json.loads(payload)
     except json.JSONDecodeError as error:
@@ -186,7 +187,7 @@ def parse_revision(value: JSONValue) -> int:
     return value
 
 
-def valid_binding(entry) -> bool:
+def valid_binding(entry: JSONValue) -> bool:
     return (
         isinstance(entry, dict)
         and isinstance(entry.get("name"), str)
@@ -203,7 +204,8 @@ def parse_repositories(value: JSONValue) -> list[JSONObject]:
                 "each repository binding needs a string `name` and `path`; correct the metadata fence",
                 binding=entry,
             )
-    return [dict(entry) for entry in value]
+    # `valid_binding` accepted every entry as an object above.
+    return [dict(cast("JSONObject", entry)) for entry in value]
 
 
 def validate_identity(metadata: JSONObject) -> Identity:
@@ -214,8 +216,9 @@ def validate_identity(metadata: JSONObject) -> Identity:
             f"the metadata fence is missing {', '.join(missing)}; add the identity fields before writing",
             missing=missing,
         )
-    identity = {
-        "format": metadata["format"],
+    identity: Identity = {
+        # `validate_format` checked that `format` is an int.
+        "format": cast("int", metadata["format"]),
         "namespace": parse_namespace(metadata["namespace"]),
         "seq": parse_item_id(metadata["seq"]),
         "revision": parse_revision(metadata["revision"]),
@@ -263,7 +266,7 @@ def render_record(metadata: JSONObject, scope: str, body: str = "") -> str:
     return "\n\n".join(section for section in sections if section) + "\n"
 
 
-def comparable_content(record: dict) -> tuple:
+def comparable_content(record: RecordContent) -> tuple[str, str, str]:
     metadata = {key: value for key, value in record["metadata"].items() if key != "revision"}
     return json.dumps(metadata, sort_keys=True), record["scope"], record["body"]
 
@@ -303,9 +306,10 @@ def item_directory(item_id: str) -> str:
 
 def resolve_record_path(request: Request) -> Path:
     work_root = Path(request["work_root"])
-    if not request.get("seq"):
+    seq = request.get("seq")
+    if not seq:
         raise InvalidIdentityError("this command needs --seq SEQ-NNN to address a work item")
-    directory = work_root / item_directory(request["seq"])
+    directory = work_root / item_directory(seq)
     task = request.get("task")
     relative = directory / INTENT_FILE if task is None else directory / TASKS_DIRECTORY / f"{parse_task_id(task)}.md"
     return ensure_within(work_root, relative)
@@ -353,14 +357,14 @@ DELIVERY_REQUIREMENT_KEYS = ("repository", "required", "target")
 DELIVERY_RECEIPT_KEY = "delivered_at"
 RESERVED_METADATA = (ACCEPTANCE_KEY, SCOPE_CHECKS_KEY, "format", "namespace", "seq", "revision")
 IDENTITY_METADATA = ("format", "namespace", "seq", "task")
-RUNTIME_METADATA = {
+RUNTIME_METADATA: dict[str, str] = {
     ACCEPTANCE_KEY: "acceptance is written by `accept`; accept the record instead of editing it",
     SCOPE_CHECKS_KEY: "scope_checks are written by `accept` and the same-meaning decision; use `accept` instead of editing them",
     "revision": "revision is advanced by the runtime on every write and cannot be set",
     assignment.HISTORY_FIELD: "assignment_history is kept by the runtime when `revise` replaces an "
     "assignment; send `assignment` instead of editing it",
 }
-HELPER_OWNED_METADATA = {
+HELPER_OWNED_METADATA: dict[str, str] = {
     "claim": "claim is written by the `claim` command; use `claim` instead of editing it",
     "result": "result is written by the `record-result` command; use `record-result` instead of editing it",
     "corrections": "corrections only grow through the `correction` key; send `correction` instead of rewriting the list",
@@ -381,7 +385,7 @@ LIFECYCLE_CANCELLED = "cancelled"
 CLOSED_LIFECYCLES = (LIFECYCLE_DONE, LIFECYCLE_CANCELLED)
 TASK_VIEW_PREFIX = "_"
 LIFECYCLE_STATES = ("captured", "accepted", "active", "blocked", "done", "deferred", "cancelled")
-LEGAL_TRANSITIONS = {
+LEGAL_TRANSITIONS: dict[str, tuple[str, ...]] = {
     "captured": ("accepted", "deferred", "cancelled"),
     "accepted": ("active", "blocked", "deferred", "cancelled"),
     "active": ("blocked", "done", "deferred", "cancelled"),
@@ -427,7 +431,8 @@ def normalize_line(line: str) -> str:
 
 def group_blocks(lines: list[str]) -> list[str]:
     """Join each paragraph and each list item onto one line, so reflow is invisible."""
-    blocks, current = [], []
+    blocks: list[str] = []
+    current: list[str] = []
     for line in lines:
         if current and (not line or NORMALIZED_ITEM_RE.match(line)):
             blocks.append(" ".join(current))
@@ -450,29 +455,31 @@ def digest(payload: object) -> str:
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
-def canonical_binding(entry) -> dict:
+def canonical_binding(entry: JSONValue) -> JSONObject:
     if not valid_binding(entry):
         raise InvalidIdentityError(
             "each repository binding needs a string `name` and `path`; correct the metadata fence",
             binding=entry,
         )
-    return {field: entry.get(field) for field in BINDING_FIELDS}
+    # `valid_binding` accepted it as an object just now.
+    return {field: cast("JSONObject", entry).get(field) for field in BINDING_FIELDS}
 
 
-def canonical_reference(entry) -> dict:
+def canonical_reference(entry: JSONValue) -> JSONObject:
     """A referenced behaviour or criteria document, identified by work-root commit."""
-    commit = entry.get("commit") if isinstance(entry, dict) else None
-    path = entry.get("path") if isinstance(entry, dict) else None
+    fields = entry if isinstance(entry, dict) else {}
+    commit = fields.get("commit")
+    path = fields.get("path")
     if not isinstance(path, str) or not isinstance(commit, str) or not commit.strip():
         raise InvalidIdentityError(
             "each entry in `references` needs a `path` and the work-root `commit` it was read at; "
             "a filename alone cannot identify the revision that was accepted",
             reference=entry,
         )
-    return {"path": path, "commit": commit.strip(), "role": entry.get("role")}
+    return {"path": path, "commit": commit.strip(), "role": fields.get("role")}
 
 
-def delivery_requirement(delivery):
+def delivery_requirement(delivery: JSONValue) -> JSONValue:
     """What delivery the accepted scope requires, without the receipt that records it.
 
     Only the named keys are the requirement. Projecting them, rather than deleting
@@ -484,7 +491,7 @@ def delivery_requirement(delivery):
     return {key: delivery[key] for key in DELIVERY_REQUIREMENT_KEYS if key in delivery}
 
 
-def fingerprint_inputs(record: dict) -> dict:
+def fingerprint_inputs(record: RecordContent) -> JSONObject:
     """The accepted meaning of a record: scope, bindings, delivery target, references.
 
     Progress, evidence, and ordering fields are absent by construction, so a
@@ -495,17 +502,21 @@ def fingerprint_inputs(record: dict) -> dict:
     references = metadata.get("references") or []
     if not isinstance(references, list):
         raise InvalidIdentityError("`references` must be a list of referenced documents; wrap it in a list")
+    # Identity validation made `repositories` a list; `canonical_binding` checks each entry.
+    repositories = cast("list[JSONValue]", metadata.get("repositories") or [])
+    bindings = sorted(
+        (canonical_binding(entry) for entry in repositories),
+        key=lambda binding: (str(binding["name"]), str(binding["path"])),
+    )
+    referenced = sorted(
+        (canonical_reference(entry) for entry in references),
+        key=lambda entry: (str(entry["path"]), str(entry["commit"])),
+    )
     return {
         "scope": normalize_scope(record["scope"]),
-        "repositories": sorted(
-            (canonical_binding(entry) for entry in metadata.get("repositories") or []),
-            key=lambda binding: (binding["name"], binding["path"]),
-        ),
+        "repositories": bindings,
         "delivery": delivery_requirement(metadata.get(DELIVERY_KEY)),
-        "references": sorted(
-            (canonical_reference(entry) for entry in references),
-            key=lambda entry: (entry["path"], entry["commit"]),
-        ),
+        "references": referenced,
     }
 
 
@@ -517,7 +528,7 @@ def timestamp() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def decision_scope(value, action: str) -> list[str]:
+def decision_scope(value: JSONValue, action: str) -> list[str]:
     """A decision's scope is a list of strings; a bare string would be split into characters."""
     if value is None:
         return []
@@ -527,14 +538,15 @@ def decision_scope(value, action: str) -> list[str]:
             f"\"verify\"]`; got {value!r}",
             action=action,
         )
-    return list(value)
+    return list(cast("list[str]", value))  # every entry was checked above
 
 
 def require_authority(decision: JSONValue, action: str) -> Decision:
     """Return the trusted provenance for a decision, or refuse the decision."""
     decision = decision if isinstance(decision, dict) else {}
     actor = decision.get("actor")
-    authority = decision.get("authority") if isinstance(decision.get("authority"), dict) else {}
+    authority = decision.get("authority")
+    authority = authority if isinstance(authority, dict) else {}
     source, revision = authority.get("source"), authority.get("revision")
     if not (isinstance(actor, str) and actor.strip() and isinstance(source, str) and source.strip() and revision):
         raise MissingAuthorityError(
@@ -556,20 +568,21 @@ def require_authority(decision: JSONValue, action: str) -> Decision:
             action=action,
             source=source,
         )
+    decided_at = decision.get("decided_at")
     return {
         "actor": actor.strip(),
         "authority": {"source": source.strip(), "revision": revision},
         "scope": decision_scope(decision.get("scope"), action),
-        "at": decision.get("decided_at") if isinstance(decision.get("decided_at"), str) else timestamp(),
+        "at": decided_at if isinstance(decided_at, str) else timestamp(),
     }
 
 
-def acceptance_of(record: dict) -> dict | None:
+def acceptance_of(record: RecordContent) -> JSONObject | None:
     acceptance = record["metadata"].get(ACCEPTANCE_KEY)
     return acceptance if isinstance(acceptance, dict) else None
 
 
-def acceptance_applies(record: dict) -> bool:
+def acceptance_applies(record: RecordContent) -> bool:
     acceptance = acceptance_of(record)
     return acceptance is not None and acceptance.get("fingerprint") == scope_fingerprint(record)
 
@@ -601,10 +614,16 @@ def acceptance_status(record: RecordContent) -> AcceptanceStatus:
     }
 
 
+def evidence_entries(metadata: JSONObject) -> list[JSONValue]:
+    """The stored evidence entries; a missing or non-list value (only a hand edit stores one) is no entries."""
+    entries = metadata.get(EVIDENCE_KEY)
+    return list(entries) if isinstance(entries, list) else []
+
+
 def evidence_status(record: RecordContent) -> list[EvidenceStatus]:
     """Evidence applies only to the fingerprint it was gathered against."""
     fingerprint = scope_fingerprint(record)
-    entries = record["metadata"].get(EVIDENCE_KEY) or []
+    entries = evidence_entries(record["metadata"])
     return [
         {
             "criteria": entry.get("criteria") if isinstance(entry, dict) else None,
@@ -620,7 +639,7 @@ def record_name(identity: Identity) -> str:
     return f"{identity['seq']}/{task}" if task else identity["seq"]
 
 
-def stale_evidence(record: dict) -> list:
+def stale_evidence(record: RecordContent) -> list[EvidenceStatus]:
     """Stale entries not followed by an applicable entry for the same criteria.
 
     Older entries stay in the record as history; the latest entry per criteria decides.
@@ -637,10 +656,10 @@ def stale_evidence(record: dict) -> list:
     ]
 
 
-def latest_applicable_evidence(record: dict) -> dict:
+def latest_applicable_evidence(record: RecordContent) -> dict[str, JSONObject]:
     """The last evidence entry per criteria that applies to the current fingerprint."""
     fingerprint = scope_fingerprint(record)
-    entries = record["metadata"].get(EVIDENCE_KEY) or []
+    entries = evidence_entries(record["metadata"])
     return {
         str(entry.get("criteria")): entry
         for entry in entries
@@ -648,7 +667,7 @@ def latest_applicable_evidence(record: dict) -> dict:
     }
 
 
-def check_evidence_applies(record: dict, name: str) -> None:
+def check_evidence_applies(record: Record, name: str) -> None:
     stale = stale_evidence(record)
     if not stale:
         return
@@ -663,7 +682,7 @@ def check_evidence_applies(record: dict, name: str) -> None:
     )
 
 
-def check_evidence_recorded(record: dict, name: str) -> None:
+def check_evidence_recorded(record: Record, name: str) -> None:
     latest = latest_applicable_evidence(record)
     fingerprint = scope_fingerprint(record)
     if not latest:
@@ -701,7 +720,7 @@ def check_evidence_recorded(record: dict, name: str) -> None:
         )
 
 
-def check_acceptance_applies(record: dict, name: str) -> None:
+def check_acceptance_applies(record: Record, name: str) -> None:
     status = acceptance_status(record)
     if status["applies"]:
         return
@@ -712,7 +731,7 @@ def check_acceptance_applies(record: dict, name: str) -> None:
     )
 
 
-def check_delivery_recorded(record: dict, name: str) -> None:
+def check_delivery_recorded(record: Record, name: str) -> None:
     delivery = record["metadata"].get(DELIVERY_KEY)
     if not isinstance(delivery, dict) or delivery.get("required") is not True:
         return
@@ -728,7 +747,7 @@ def check_delivery_recorded(record: dict, name: str) -> None:
     )
 
 
-def open_tasks(work_root: Path, identity: dict) -> list:
+def open_tasks(work_root: Path, identity: Identity) -> list[str]:
     """The item's tasks that are neither `done` nor `cancelled`.
 
     A record that is itself a task owns no tasks, and an item with no `tasks/`
@@ -748,7 +767,7 @@ def open_tasks(work_root: Path, identity: dict) -> list:
     )
 
 
-def check_tasks_closed(work_root: Path, record: dict, name: str) -> None:
+def check_tasks_closed(work_root: Path, record: Record, name: str) -> None:
     outstanding = open_tasks(work_root, record["identity"])
     if not outstanding:
         return
@@ -807,7 +826,7 @@ def require_claim_holder(current: Record, target: str, authority: ActingAuthorit
         )
 
 
-def require_decision_actor(name: str, identity: dict, held: str, target: str, authority: dict) -> None:
+def require_decision_actor(name: str, identity: Identity, held: str, target: str, authority: ActingAuthority) -> None:
     """A record that takes no claim changes lifecycle only for a payload that names its `actor`."""
     if authority.get("decision_actor"):
         return
@@ -834,9 +853,11 @@ def release_retired_claim(previous: str, metadata: JSONObject) -> JSONObject:
     return metadata
 
 
-def check_record_claim(request: dict, current: dict, updated: dict) -> None:
-    payload = request["input"]
-    actor = named_actor(payload) or payload.get("coordinator", "session-flow")
+def check_record_claim(request: Request, current: Record, updated: Record) -> None:
+    # Every caller went through `load_for_mutation`, which required the payload to be an object.
+    payload = cast("JSONObject", request["input"])
+    # defect: `coordinator` is not checked to be a string; a non-string stands in as the actor.
+    actor = cast("str", named_actor(payload) or payload.get("coordinator", "session-flow"))
     require_claim_holder(
         current,
         lifecycle_of(updated),
@@ -844,11 +865,11 @@ def check_record_claim(request: dict, current: dict, updated: dict) -> None:
     )
 
 
-def check_completed_record(request: dict, current: dict, updated: dict) -> None:
+def check_completed_record(request: Request, current: Record, updated: Record) -> None:
     """The gate for the record-level handlers, judging the record as it would be written."""
     if lifecycle_of(updated) != LIFECYCLE_DONE or lifecycle_of(current) == LIFECYCLE_DONE:
         return
-    metadata = dict(updated["metadata"], revision=advance_revision(current, updated))
+    metadata: JSONObject = {**updated["metadata"], "revision": advance_revision(current, updated)}
     planned = parse_record(render_record(metadata, updated["scope"], updated["body"]))
     check_completion(Path(request["work_root"]), planned)
 
@@ -863,7 +884,7 @@ def validate_lifecycle(state: JSONValue) -> str:
             f"{state!r} is not a lifecycle state; use one of {', '.join(LIFECYCLE_STATES)}",
             lifecycle=state,
         )
-    return state
+    return cast("str", state)  # it equals one of the states above
 
 
 def check_lifecycle_change(current: JSONValue, target: JSONValue, correction: JSONValue = None) -> str:
@@ -892,15 +913,16 @@ def sort_key(record: Record) -> tuple[int, int, str, str]:
     """Stable order: priority, then order, then identity."""
     metadata, identity = record["metadata"], record["identity"]
     order = metadata.get("order")
+    priority = metadata.get("priority")
     return (
-        PRIORITY_RANK.get(metadata.get("priority"), len(PRIORITY_RANK)),
+        PRIORITY_RANK.get(priority, len(PRIORITY_RANK)) if isinstance(priority, str) else len(PRIORITY_RANK),
         order if type(order) is int else DEFAULT_ORDER,
         identity["seq"],
         identity.get("task") or "",
     )
 
 
-def as_record(metadata: dict, scope: str, body: str) -> dict:
+def as_record(metadata: JSONObject, scope: str, body: str) -> Record:
     return {"metadata": metadata, "identity": validate_identity(metadata), "scope": scope, "body": body}
 
 
@@ -943,7 +965,7 @@ def check_payload_keys(payload: JSONObject, command: str, valid: frozenset[str])
         )
 
 
-def requested_revision(payload: dict, command: str):
+def requested_revision(payload: JSONObject, command: str) -> JSONValue:
     """The revision the caller expects: `expect_revision`, or its deprecated alias `expected_revision`."""
     expected = payload.get("expect_revision")
     alias = payload.get("expected_revision")
@@ -958,7 +980,7 @@ def requested_revision(payload: dict, command: str):
     return expected
 
 
-def check_expected_revision(record: dict, payload: dict, command: str) -> int:
+def check_expected_revision(record: Record, payload: JSONObject, command: str) -> int:
     expected = requested_revision(payload, command)
     if type(expected) is not int:
         raise InvalidRequestError(
@@ -977,7 +999,7 @@ def check_expected_revision(record: dict, payload: dict, command: str) -> int:
     return held
 
 
-def scope_decision(payload: dict) -> tuple[str, dict] | None:
+def scope_decision(payload: JSONObject) -> tuple[str, Decision] | None:
     """Return the one declared scope decision and its authority, or None."""
     declared = [key for key in SCOPE_DECISIONS if key in payload]
     if not declared:
@@ -991,9 +1013,11 @@ def scope_decision(payload: dict) -> tuple[str, dict] | None:
     return kind, require_authority(payload[declared[0]], f"a {kind} decision")
 
 
-def record_scope_check(metadata: dict, kind: str, previous: str | None, fingerprint: str, provenance: dict) -> dict:
+def record_scope_check(
+    metadata: JSONObject, kind: str, previous: JSONValue, fingerprint: str, provenance: Decision
+) -> JSONObject:
     """Append the check and return it. Both fingerprints are recorded in one step."""
-    check = {
+    check: JSONObject = {
         "kind": kind,
         "previous_fingerprint": previous,
         "fingerprint": fingerprint,
@@ -1002,11 +1026,12 @@ def record_scope_check(metadata: dict, kind: str, previous: str | None, fingerpr
         "scope": provenance["scope"],
         "at": provenance["at"],
     }
-    metadata[SCOPE_CHECKS_KEY] = list(metadata.get(SCOPE_CHECKS_KEY) or []) + [check]
+    # defect: a `scope_checks` value that is not a list (only a hand edit stores one) fails here.
+    metadata[SCOPE_CHECKS_KEY] = list(cast("list[JSONValue]", metadata.get(SCOPE_CHECKS_KEY) or [])) + [check]
     return check
 
 
-def settle_scope(current: dict, updated: dict, decision) -> dict | None:
+def settle_scope(current: Record, updated: Record, decision: tuple[str, Decision] | None) -> JSONObject | None:
     """Carry acceptance across a declared same-meaning or preparation edit.
 
     Without a decision nothing is carried: acceptance keeps naming the old
@@ -1026,7 +1051,7 @@ def settle_scope(current: dict, updated: dict, decision) -> dict | None:
     check = record_scope_check(metadata, kind, scope_fingerprint(current), fingerprint, provenance)
     acceptance = acceptance_of(current)
     if acceptance is not None:
-        metadata[ACCEPTANCE_KEY] = dict(acceptance, fingerprint=fingerprint, rebound_at=check["at"])
+        metadata[ACCEPTANCE_KEY] = {**acceptance, "fingerprint": fingerprint, "rebound_at": check["at"]}
     return check
 
 
@@ -1047,7 +1072,7 @@ def show(request: Request) -> ResultObject:
     }
 
 
-def capture_namespace(request: dict, metadata: dict) -> str:
+def capture_namespace(request: Request, metadata: JSONObject) -> str:
     supplied = request.get("namespace") or metadata.get("namespace")
     if supplied is None:
         raise InvalidIdentityError(
@@ -1067,13 +1092,16 @@ def new_record_metadata(supplied: JSONObject) -> JSONObject:
     return metadata
 
 
-def build_capture_metadata(request: dict, payload: dict) -> dict:
+def build_capture_metadata(request: Request, payload: JSONObject) -> JSONObject:
     """Capture fills identity, title, provenance, bindings, captured state, and ordering."""
     supplied = payload.get("metadata")
     if supplied is not None and not isinstance(supplied, dict):
         raise InvalidRequestError("`metadata` must be a JSON object of envelope fields")
     metadata = new_record_metadata(dict(supplied or {}))
-    provenance = dict(metadata.get("provenance") or {})
+    stored_provenance = metadata.get("provenance") or {}
+    if not isinstance(stored_provenance, dict):
+        raise InvalidRequestError("`metadata.provenance` must be a JSON object of provenance fields")
+    provenance: JSONObject = dict(stored_provenance)
     if payload.get("auto"):
         provenance["auto"] = True
     if provenance:
@@ -1110,7 +1138,9 @@ def capture(request: Request) -> ResultObject:
     scope = payload.get("scope")
     if not isinstance(scope, str) or not scope.strip():
         raise InvalidRequestError("capture needs the acceptance-bearing `scope` text in its payload")
-    text = render_record(metadata, scope, payload.get("body") or "")
+    body = payload.get("body")
+    # A body that is not text is ignored, as `revise` ignores it (and as capture already treats a falsy one).
+    text = render_record(metadata, scope, body if isinstance(body, str) else "")
     record = parse_record(text)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_record_file(path, text)
@@ -1124,16 +1154,17 @@ def capture(request: Request) -> ResultObject:
     }
 
 
-def changed_keys(stored: dict, patch: dict, keys) -> list[str]:
+def changed_keys(stored: JSONObject, patch: JSONObject, keys: Iterable[str]) -> list[str]:
     return [key for key in keys if key in patch and patch[key] != stored.get(key)]
 
 
-def canonical_entry(entry) -> str:
+def canonical_entry(entry: JSONValue) -> str:
     return json.dumps(entry, sort_keys=True, default=str)
 
 
-def evidence_appends_only(stored: dict, sent) -> bool:
-    kept = stored.get(EVIDENCE_KEY) or []
+def evidence_appends_only(stored: JSONObject, sent: JSONValue) -> bool:
+    # defect: an `evidence` value that is not a list (only a hand edit stores one) fails here.
+    kept = cast("list[JSONValue]", stored.get(EVIDENCE_KEY) or [])
     return (
         isinstance(sent, list)
         and len(sent) >= len(kept)
@@ -1141,7 +1172,7 @@ def evidence_appends_only(stored: dict, sent) -> bool:
     )
 
 
-def check_evidence_patch(stored: dict, patch: dict) -> None:
+def check_evidence_patch(stored: JSONObject, patch: JSONObject) -> None:
     sent = patch[EVIDENCE_KEY]
     if sent is None:
         raise InvalidRequestError(
@@ -1153,7 +1184,8 @@ def check_evidence_patch(stored: dict, patch: dict) -> None:
             "`evidence` is append-only: send the stored entries first, unchanged and in order, "
             "then any new entries after them"
         )
-    appended = sent[len(stored.get(EVIDENCE_KEY) or []) :]
+    # `evidence_appends_only` was true, so `sent` is a list.
+    appended = cast("list[JSONValue]", sent)[len(cast("list[JSONValue]", stored.get(EVIDENCE_KEY) or [])) :]
     if any(isinstance(entry, dict) and entry.get("source") == RESULT_EVIDENCE_SOURCE for entry in appended):
         raise InvalidRequestError(
             f'`source: "{RESULT_EVIDENCE_SOURCE}"` is reserved for the entries `record-result` builds; '
@@ -1182,12 +1214,12 @@ def check_metadata_patch(stored: JSONObject, patch: JSONObject) -> None:
 GUARDED_METADATA = IDENTITY_METADATA + tuple(RUNTIME_METADATA) + tuple(HELPER_OWNED_METADATA)
 
 
-def apply_revision_edits(current: dict, payload: dict) -> dict:
+def apply_revision_edits(current: Record, payload: JSONObject) -> Record:
     """Merge the requested edits onto the current record, refusing changes to fields a command owns."""
-    edits = payload.get("metadata")
-    if edits is not None and not isinstance(edits, dict):
+    supplied = payload.get("metadata")
+    if supplied is not None and not isinstance(supplied, dict):
         raise InvalidRequestError("`metadata` must be a JSON object of envelope fields")
-    edits = dict(edits or {})
+    edits: JSONObject = dict(supplied or {})
     check_metadata_patch(current["metadata"], edits)
     metadata = dict(current["metadata"])
     metadata.update({key: value for key, value in edits.items() if key not in GUARDED_METADATA})
@@ -1197,15 +1229,17 @@ def apply_revision_edits(current: dict, payload: dict) -> dict:
             lifecycle_of(current), edits["lifecycle"], payload.get("correction")
         )
     if payload.get("correction"):
-        metadata["corrections"] = list(metadata.get("corrections") or []) + [payload["correction"]]
+        # defect: a `corrections` value that is not a list (only a hand edit stores one) fails here.
+        metadata["corrections"] = list(cast("list[JSONValue]", metadata.get("corrections") or [])) + [payload["correction"]]
+    scope, body = payload.get("scope"), payload.get("body")
     return as_record(
         metadata,
-        payload["scope"] if isinstance(payload.get("scope"), str) else current["scope"],
-        payload["body"] if isinstance(payload.get("body"), str) else current["body"],
+        scope if isinstance(scope, str) else current["scope"],
+        body if isinstance(body, str) else current["body"],
     )
 
 
-def load_for_mutation(request: dict, command: str, valid: frozenset[str]) -> tuple[Path, dict, dict]:
+def load_for_mutation(request: Request, command: str, valid: frozenset[str]) -> tuple[Path, Record, JSONObject]:
     payload = require_payload(request, command)
     check_payload_keys(payload, command, valid)
     path = resolve_record_path(request)
