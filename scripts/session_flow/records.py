@@ -1234,6 +1234,13 @@ def revise(request: dict) -> dict:
 
 
 ACCEPT_KEYS = REVISION_KEYS | frozenset({"authority", "scope", "decided_at", "lifecycle"})
+ALLOWED_PATHS_FIELD = "allowed_paths"
+TAKEOVER_FIELD = "takeover_claim"
+OPERATION_KEYS = frozenset({"operation", "coordinator", "actor", "provenance", "takeover"})
+TRANSITION_KEYS = OPERATION_KEYS | frozenset({"changes", "correction"})
+ASSIGNMENT_KEYS = OPERATION_KEYS | frozenset({"seq", "task", "expect_revision"})
+CLAIM_KEYS = ASSIGNMENT_KEYS | frozenset({ALLOWED_PATHS_FIELD, "claimed_at", TAKEOVER_FIELD})
+RESULT_KEYS = ASSIGNMENT_KEYS | frozenset({"result"})
 
 
 def accept(request: dict) -> dict:

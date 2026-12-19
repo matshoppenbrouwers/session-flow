@@ -1,21 +1,21 @@
 """Describe the payload each mutating command reads.
 
-The valid key sets stay with the commands that validate them; this module imports
-them and adds only what they cannot say, the required fields and one minimal example,
-so validation and description cannot drift.
+The valid key sets live in `records`, beside `check_payload_keys`, which validates every
+payload; this module imports them and adds only what they cannot say, the required
+fields and one minimal example, so validation and description cannot drift.
 """
 
 from __future__ import annotations
 
-from . import InvalidRequestError, assignment, records, store
+from . import InvalidRequestError, assignment, records
 
 VALID_KEYS = {
     "capture": records.CAPTURE_KEYS,
     "accept": records.ACCEPT_KEYS,
     "revise": records.REVISE_KEYS,
-    "transition": store.TRANSITION_KEYS,
-    "claim": store.CLAIM_KEYS,
-    "record-result": store.RESULT_KEYS,
+    "transition": records.TRANSITION_KEYS,
+    "claim": records.CLAIM_KEYS,
+    "record-result": records.RESULT_KEYS,
 }
 
 REQUIRED = {

@@ -58,8 +58,8 @@ RESULT_COMMAND = "record-result"
 TRANSITION_COMMAND = "transition"
 DEPENDS_FIELD = "depends_on"
 ALLOCATION_FIELD = "allocation"
-ALLOWED_PATHS_FIELD = "allowed_paths"
-TAKEOVER_FIELD = "takeover_claim"
+ALLOWED_PATHS_FIELD = records.ALLOWED_PATHS_FIELD
+TAKEOVER_FIELD = records.TAKEOVER_FIELD
 TAKEOVER_RECORD_FIELD = "takeover"
 MAX_PREREQUISITE_DEPTH = 64
 GLOB_SUFFIX = "/**"
@@ -1213,11 +1213,11 @@ def apply_operation(request: dict, payload: dict, command: str, changes=None) ->
         )
 
 
-OPERATION_KEYS = frozenset({"operation", "coordinator", "actor", "provenance", "takeover"})
-TRANSITION_KEYS = OPERATION_KEYS | frozenset({"changes", "correction"})
-ASSIGNMENT_KEYS = OPERATION_KEYS | frozenset({"seq", "task", "expect_revision"})
-CLAIM_KEYS = ASSIGNMENT_KEYS | frozenset({ALLOWED_PATHS_FIELD, "claimed_at", TAKEOVER_FIELD})
-RESULT_KEYS = ASSIGNMENT_KEYS | frozenset({"result"})
+OPERATION_KEYS = records.OPERATION_KEYS
+TRANSITION_KEYS = records.TRANSITION_KEYS
+ASSIGNMENT_KEYS = records.ASSIGNMENT_KEYS
+CLAIM_KEYS = records.CLAIM_KEYS
+RESULT_KEYS = records.RESULT_KEYS
 
 
 def with_operation_id(payload: dict) -> dict:
@@ -1444,8 +1444,9 @@ def conflicting_claim(work_root: Path, held_by: Path, actor: str, scopes: list):
     A work root holds tens of items, so every record is read rather than kept in an
     index that would then have to stay coherent with them.
     """
+    held = Path(held_by).resolve()
     for path in stored_record_paths(work_root):
-        if path.resolve() == Path(held_by).resolve():
+        if path.resolve() == held:
             continue
         record = records.read_record(path)
         claim = live_claim(record)

@@ -18,11 +18,10 @@ from __future__ import annotations
 
 import os
 import re
-import tempfile
 from pathlib import Path
 
 from session_flow import InvalidIdentityError, InvalidRequestError
-from session_flow import board, store
+from session_flow import board
 from session_flow.records import (
     DEFAULT_ORDER,
     DEFAULT_PRIORITY,
@@ -208,6 +207,8 @@ def require_namespace(request: dict) -> str:
 
 
 def survey_namespace(request: dict) -> str | None:
+    from session_flow import store
+
     work_root = Path(request["work_root"])
     supplied = request.get("namespace")
     if supplied is not None:
@@ -429,6 +430,8 @@ def verify_round_trip(request: dict, source: str, commit) -> dict:
 
 def import_sequence(request: dict) -> dict:
     """Plan the import by default; apply and verify it only on explicit confirmation."""
+    from session_flow import store
+
     payload = request.get("input") or {}
     if payload.get("apply"):
         require_namespace(request)
@@ -637,6 +640,8 @@ def write_generated(path: Path, text: str) -> bool:
 
     The comparison is on bytes, so a view that cannot be decoded or read is rewritten, not trusted.
     """
+    import tempfile
+
     if holds_text(path, text):
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
