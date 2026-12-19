@@ -16,18 +16,14 @@ rendering and no absolute path, since links are relative to the board's own dire
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import html
 import json
 import os
 import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, cast
-from urllib.parse import quote
 
 from session_flow import records
-from session_flow import store
 
 BOARD_FILE = "board.html"
 ASSETS_DIRECTORY = Path(__file__).with_name("assets")
@@ -89,6 +85,7 @@ def entries(value: Any) -> List[Any]:
 
 def href(target: Path, base: Path) -> str:
     """A relative link from the board's directory to a file the runtime named, never to record text."""
+    from urllib.parse import quote
     try:
         relative = os.path.relpath(str(target), str(base))
     except ValueError:
@@ -97,6 +94,7 @@ def href(target: Path, base: Path) -> str:
 
 
 def claim_view(value: Any) -> Optional[Dict[str, Any]]:
+    from session_flow import store
     if not isinstance(value, dict):
         return None
     claim = mapping(value)
@@ -181,6 +179,7 @@ def delivery_view(metadata: Record) -> Optional[Dict[str, Any]]:
 
 def timestamps(metadata: Record) -> List[str]:
     """Every recorded time on a record, for its last change. No time of rendering is used."""
+    from session_flow import store
     found = [
         text(mapping(metadata.get("provenance")).get("captured_at")),
         text(mapping(metadata.get(records.ACCEPTANCE_KEY)).get("accepted_at")),
@@ -211,6 +210,7 @@ def lifecycles_by_name(items: List[Dict[str, Any]]) -> Dict[str, str]:
 
 
 def task_view(item: Dict[str, Any], task: Dict[str, Any], known: Dict[str, str], base: Path) -> Dict[str, Any]:
+    from session_flow import store
     record = task["record"]
     metadata = record["metadata"]
     depends_on = texts(metadata.get(store.DEPENDS_FIELD))
@@ -279,6 +279,7 @@ def suggested_commands(view: Dict[str, Any]) -> List[Dict[str, str]]:
 
 
 def item_view(item: Dict[str, Any], known: Dict[str, str], base: Path) -> Dict[str, Any]:
+    from session_flow import store
     record = item["record"]
     metadata = record["metadata"]
     directory = Path(item["directory"])
@@ -347,6 +348,7 @@ def embed_json(data: Any) -> str:
 
 
 def source_hash(source: str) -> str:
+    import base64
     return "'sha256-" + base64.b64encode(hashlib.sha256(source.encode("utf-8")).digest()).decode("ascii") + "'"
 
 
@@ -364,6 +366,7 @@ def read_asset(name: str) -> str:
 
 def render_board(request: Dict[str, Any], items: List[Dict[str, Any]], path: Path) -> str:
     """Fill the page template in one pass, so no inserted text is read as a placeholder."""
+    import html
     style, script = read_asset(STYLE_FILE), read_asset(SCRIPT_FILE)
     values = {
         "CSP": html.escape(content_security_policy(style, script), quote=True),
