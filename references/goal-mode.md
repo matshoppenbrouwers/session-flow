@@ -58,7 +58,8 @@ For records the policy covers:
 - **Capacity.** A `claim` is refused as `missing-authority` with `detail.stop` `capacity-exhausted`
   once the tasks or items claimed under the current policy revision reach the capacity. A re-claim
   of an identity already counted spends nothing. Each claim made under the policy records the policy
-  as `claim.policy`, which is what the count reads.
+  as `claim.policy`, which is what the count reads. A record moved to `deferred` or `cancelled` drops
+  its claim, so it stops counting; that is a decision about scope, not a way to renew capacity.
 - **The envelope.** A `claim` whose paths lie outside both the record's `allowed_paths` and the
   envelope is refused as `missing-authority` with `detail.stop` `outside-envelope`. A `revise` or
   `transition` that widens `allowed_paths` needs authority in its `correction`: either the policy's
@@ -115,7 +116,7 @@ status, and end the run with the stop's name and the smallest next action the us
 
 | Hard stop | When it holds | Smallest next action to report |
 |-----------|---------------|-------------------------------|
-| `scope-change` | An item's acceptance no longer names its fingerprint, the work needs a change to accepted scope, a captured item would need acceptance, or a same-meaning decision is needed | The two fingerprints or the proposed change, for the user to accept or decline |
+| `scope-change` | An item's acceptance no longer names its fingerprint, the work needs a change to accepted scope, a captured item would need acceptance, a `deferred` or `cancelled` item would have to be brought back, accepted work would have to be deferred or cancelled, or a same-meaning decision is needed | The two fingerprints or the proposed change, for the user to accept or decline |
 | `outside-envelope` | A write or a widening outside the envelope, or the runtime refused one | The path, the task, and why it is needed, for the user to approve in their words |
 | `push-default-branch` | Any push to the default branch | The commit range to push, for the user to authorize |
 | `deploy` | Any deployment or release to an environment | The revision and target |
@@ -134,6 +135,10 @@ around: do not re-scope, re-split, re-assign or re-word work to get past one.
 - **Acceptance stays with the user.** Goal mode never accepts a captured item, never records a
   same-meaning decision, and never takes over another actor's claim. `scope: "accepted"` means items
   the user already accepted.
+- **Parked and retired work stays where the user left it.** Goal mode never moves a `deferred` or
+  `cancelled` record back to `captured` or `accepted`, and never defers or cancels accepted work.
+  The runtime lets a named decision actor make those moves, so nothing but this rule stops a
+  coordinator from naming itself; each one is a `scope-change` stop.
 - **Delivery authority is unchanged.** A passing task, a verified item, a commit or this policy
   grants no push, merge, pull request, deployment or external post. `/session-next`'s delivery
   section applies as written, and its steps start only on the user's own instruction.
