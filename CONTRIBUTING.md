@@ -44,6 +44,19 @@ a change to a skill or an agent:
 3. Verify each skill triggers correctly by invoking its slash command
 4. Run through the full chain on a sample project
 
+### Measuring context cost
+
+`tests/test_token_baseline.py` measures every skill, agent and command in bytes, with bytes/4 as a
+token estimate, and the frontmatter descriptions that load in every session. It fails when a file
+or the description total grows past its ceiling in the table at the top of the file. The ceilings
+catch growth, they are not a budget: when the growth is intended, raise the ceiling. Print the
+current numbers with `python3 tests/test_token_baseline.py --report`.
+
+`dev/skill_usage_report.py` sums the billed usage (input, cache read, cache write, output) per
+session-flow skill invocation from local Claude Code transcripts, by default those under
+`~/.claude/projects`. It only reads, skips what it cannot parse, and always exits 0. It is not part
+of the suite or of the installed plugin, because the transcript format is not a stable contract.
+
 ## Pull Request Guidelines
 
 - One skill per PR (unless tightly coupled)
