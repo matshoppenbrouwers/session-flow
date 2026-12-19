@@ -17,17 +17,6 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# The files already held to the gate while the strict conversion lands file by file (#19).
-# When every file is clean, this tuple goes and the test requires no diagnostic anywhere.
-CHECKED = (
-    "scripts/session-flow.py",
-    "scripts/session_flow/__init__.py",
-    "scripts/session_flow/_types.py",
-    "scripts/session_flow/assignment.py",
-    "scripts/session_flow/schema.py",
-)
-
-
 def diagnostics() -> dict[str, Any]:
     executable = shutil.which("pyright")
     if executable is None:
@@ -39,21 +28,27 @@ def diagnostics() -> dict[str, Any]:
         report = json.loads(completed.stdout)
     except ValueError:
         raise unittest.SkipTest(f"pyright did not report JSON (exit {completed.returncode}): {completed.stderr[:200]}")
-    if not isinstance(report, dict) or "generalDiagnostics" not in report:
+    if not isinstance(report, dict) or "generalDiagnostics" not in report or "summary" not in report:
         raise unittest.SkipTest("pyright's JSON report has no diagnostics list")
     return report
 
 
 class TypeCheckTest(unittest.TestCase):
-    def test_checked_files_have_no_diagnostics(self):
+    def test_the_project_has_no_type_errors(self):
         report = diagnostics()
+        if report["summary"]["errorCount"] == 0:
+            return
         found = []
         for entry in report["generalDiagnostics"]:
+            if entry.get("severity") != "error":
+                continue
             path = Path(entry["file"]).resolve().relative_to(REPO_ROOT).as_posix()
-            if path in CHECKED and entry.get("severity") == "error":
-                line = entry["range"]["start"]["line"] + 1
-                found.append(f"{path}:{line}: {entry['message'].splitlines()[0]} ({entry.get('rule', '')})")
-        self.assertEqual([], found, "run `pyright` from the repository root and fix these")
+            line = entry["range"]["start"]["line"] + 1
+            found.append(f"{path}:{line}: {entry.get('rule', '')}: {entry['message'].splitlines()[0]}")
+        self.fail(
+            f"pyright reports {len(found)} error(s); run `pyright` from the repository root. First ones:\n"
+            + "\n".join(found[:10])
+        )
 
 
 if __name__ == "__main__":

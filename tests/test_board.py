@@ -17,7 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Optional
+from typing import Optional, cast
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_ROOT = REPO_ROOT / "scripts"
@@ -30,6 +30,7 @@ if str(SCRIPTS_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_ROOT))
 
 from session_flow import board  # noqa: E402
+from session_flow._types import Request  # noqa: E402
 
 HOSTILE_TITLE = "<img src=x onerror=alert(1)></script><script>alert(2)</script><!-- open"
 HOSTILE_SCOPE = "Line\u2028separator and\u2029paragraph </SCRIPT > <!-- & javascript:alert(3)"
@@ -361,9 +362,11 @@ class EmbeddingTest(unittest.TestCase):
 
     def test_a_board_is_wanted_only_on_request_or_opt_in(self):
         base = {"sequence_path": "/p/_devdocs/SEQUENCE.md"}
-        self.assertIsNone(board.board_path(base))
-        self.assertEqual(Path("/p/_devdocs/board.html"), board.board_path(dict(base, html=True)))
-        self.assertEqual(Path("/p/out/b.html"), board.board_path(dict(base, board_path="/p/out/b.html")))
+        self.assertIsNone(board.board_path(cast("Request", base)))
+        self.assertEqual(Path("/p/_devdocs/board.html"), board.board_path(cast("Request", dict(base, html=True))))
+        self.assertEqual(
+            Path("/p/out/b.html"), board.board_path(cast("Request", dict(base, board_path="/p/out/b.html")))
+        )
 
 
 if __name__ == "__main__":

@@ -393,14 +393,14 @@ class Selection(unittest.TestCase):
         self.assertTrue(any("needs breakdown" in reason for reason in entry["reasons"]), entry)
 
     def test_selecting_one_ineligible_identity_returns_no_candidate(self):
-        request = dict(self.request, seq="SEQ-201")
+        request = cast("Request", dict(self.request, seq="SEQ-201"))
         result = views.select(request)
         self.assertIsNone(result["candidate"])
         self.assertEqual(result["eligible"], 0)
         self.assertEqual([entry["seq"] for entry in result["considered"]], ["SEQ-201"])
 
     def test_select_reports_the_candidate_task_state_without_starting_it(self):
-        result = views.select(dict(self.request, seq="SEQ-202"))
+        result = views.select(cast("Request", dict(self.request, seq="SEQ-202")))
         candidate = result["candidate"]
         self.assertEqual(candidate["task_counts"], {"total": 2, "done": 1})
         self.assertEqual([task["task"] for task in candidate["tasks"]], ["A1", "A2"])
@@ -442,8 +442,8 @@ class LegacyImport(unittest.TestCase):
         self.archive = self.project / "_devdocs" / "todo"
         initialize_repository(self.project)
 
-    def request(self, **payload):
-        return {
+    def request(self, **payload) -> Request:
+        return cast("Request", {
             "protocol": 1,
             "command": "import",
             "project_root": str(self.project),
@@ -454,7 +454,7 @@ class LegacyImport(unittest.TestCase):
             "task": None,
             "input": payload or None,
             "config": json.loads((self.project / ".session-flow.json").read_text(encoding="utf-8")),
-        }
+        })
 
     def apply(self, operation="import-0001"):
         return views.import_sequence(
@@ -468,7 +468,7 @@ class LegacyImport(unittest.TestCase):
         return sorted(path.name for path in self.work.glob("seq-*"))
 
     def retired(self):
-        return {entry["seq"]: entry for entry in store.read_tombstones(self.work)["entries"]}
+        return {entry["seq"]: entry for entry in cast("Any", store.read_tombstones(self.work)["entries"])}
 
 
 class ImportPlan(LegacyImport):
@@ -482,8 +482,8 @@ class ImportPlan(LegacyImport):
         self.assertEqual(git(self.project, "status", "--porcelain").stdout, "")
 
     def test_the_plan_names_every_identity_the_survey_saw(self):
-        self.assertEqual([item["metadata"]["seq"] for item in self.plan["items"]], IMPORTED)
-        retired = {entry["seq"]: entry["state"] for entry in self.plan["tombstones"]}
+        self.assertEqual([cast("Any", item)["metadata"]["seq"] for item in self.plan["items"]], IMPORTED)
+        retired = {entry["seq"]: entry["state"] for entry in cast("Any", self.plan["tombstones"])}
         self.assertEqual(sorted(retired), IMPORTED + HISTORICAL_ONLY)
         for seq in HISTORICAL_ONLY:
             self.assertEqual(retired[seq], "historical")

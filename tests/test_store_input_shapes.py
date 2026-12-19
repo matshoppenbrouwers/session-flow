@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, cast
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_ROOT = REPO_ROOT / "scripts"
@@ -22,6 +23,7 @@ if str(SCRIPTS_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_ROOT))
 
 from session_flow import records, store  # noqa: E402
+from session_flow._types import ImportPlan, JSONObject, Request  # noqa: E402
 
 
 def snapshot(root: Path) -> dict:
@@ -99,27 +101,27 @@ class ChangeTextTests(ShapeCase):
 
 class StoredShapeTests(ShapeCase):
     def test_a_correction_list_that_is_text_is_kept_whole(self):
-        metadata = {"corrections": "earlier-note"}
+        metadata = cast("JSONObject", {"corrections": "earlier-note"})
         store.record_correction(metadata, {"reason": "fix"})
         self.assertEqual(["earlier-note", {"reason": "fix"}], metadata["corrections"])
 
     def test_a_correction_list_is_extended(self):
-        metadata = {"corrections": [{"reason": "first"}]}
+        metadata = cast("JSONObject", {"corrections": [{"reason": "first"}]})
         store.record_correction(metadata, {"reason": "second"})
         self.assertEqual([{"reason": "first"}, {"reason": "second"}], metadata["corrections"])
 
     def test_evidence_recorded_as_text_is_kept_whole(self):
         current = records.read_record(store.record_path(self.root, "SEQ-001"))
         current["metadata"][records.EVIDENCE_KEY] = "hand-written"
-        patch = {
+        patch = cast("JSONObject", {
             store.RESULT_FIELD: {
                 "outcome": "passed",
                 "recorded_at": "2026-09-07T11:00:00Z",
                 "evidence": {"criteria": "one effective writer"},
             }
-        }
+        })
         merged = store.with_result_evidence(current, patch, "agent:fixture")
-        entries = merged[records.EVIDENCE_KEY]
+        entries = cast("Any", merged[records.EVIDENCE_KEY])
         self.assertEqual(2, len(entries))
         self.assertEqual("hand-written", entries[0])
         self.assertEqual("one effective writer", entries[1]["criteria"])
@@ -193,7 +195,7 @@ class StoredShapeTests(ShapeCase):
             "input": payload,
             "config": {},
         }
-        replayed = store.apply_import(request, payload, {})
+        replayed = store.apply_import(cast("Request", request), cast("JSONObject", payload), cast("ImportPlan", {}))
         self.assertEqual({"replayed": True, "changed": False}, replayed)
 
 

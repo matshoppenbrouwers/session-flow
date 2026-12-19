@@ -3,6 +3,7 @@
 import sys
 import unittest
 from pathlib import Path
+from typing import Any, cast
 
 SCRIPTS_ROOT = Path(__file__).resolve().parent.parent / "scripts"
 NAMESPACE = "6f1d4a02-3c58-4a1e-9b77-0c2f8d5e4411"
@@ -12,15 +13,16 @@ if str(SCRIPTS_ROOT) not in sys.path:
 
 import session_flow  # noqa: E402
 from session_flow import records  # noqa: E402
+from session_flow._types import Record, Request  # noqa: E402
 
 
-def request(**fields):
+def request(**fields) -> Request:
     base = {"namespace": NAMESPACE, "seq": "SEQ-001", "task": None, "input": {}}
     base.update(fields)
-    return base
+    return cast("Request", base)
 
 
-def record(metadata_extra):
+def record(metadata_extra) -> Record:
     metadata = {
         "format": 1,
         "namespace": NAMESPACE,
@@ -29,7 +31,10 @@ def record(metadata_extra):
         "repositories": [],
     }
     metadata.update(metadata_extra)
-    return {"metadata": metadata, "identity": records.validate_identity(metadata), "scope": "s", "body": ""}
+    return cast(
+        "Record",
+        {"metadata": metadata, "identity": records.validate_identity(metadata), "scope": "s", "body": ""},
+    )
 
 
 class CaptureShapeTest(unittest.TestCase):
