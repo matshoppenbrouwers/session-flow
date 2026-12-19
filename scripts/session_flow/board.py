@@ -21,9 +21,13 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, cast
+from typing import TYPE_CHECKING, Callable
 
 from session_flow import records
+
+if TYPE_CHECKING:
+    from session_flow._types import JSONObject, JSONValue, Record, Request, ResultObject
+    from session_flow.views import Item, Task
 
 BOARD_FILE = "board.html"
 ASSETS_DIRECTORY = Path(__file__).with_name("assets")
@@ -49,11 +53,10 @@ PARKED = {
     "note": "Deferred items: kept for later and never selected.",
 }
 
-Record = Dict[str, Any]
 Writer = Callable[[Path, str], bool]
 
 
-def board_path(request: Dict[str, Any]) -> Optional[Path]:
+def board_path(request: Request) -> Path | None:
     """Where the board goes: `paths.board` when configured, beside the sequence on request, or nowhere."""
     configured = request.get("board_path")
     if isinstance(configured, str) and configured:
@@ -63,24 +66,32 @@ def board_path(request: Dict[str, Any]) -> Optional[Path]:
     return None
 
 
-def text(value: Any) -> Optional[str]:
+def text(value: JSONValue) -> str | None:
     """A record value that should be a string, or None when it is anything else."""
     return value if isinstance(value, str) else None
 
 
-def texts(value: Any) -> List[str]:
+def texts(value: JSONValue) -> list[str]:
     """A record value that should be a list of strings, keeping only the strings."""
     return [entry for entry in entries(value) if isinstance(entry, str)]
 
 
-def mapping(value: Any) -> Dict[str, Any]:
+def mapping(value: JSONValue) -> JSONObject:
     """A record value that should be an object, or an empty one."""
-    return cast(Dict[str, Any], value) if isinstance(value, dict) else {}
+    return value if isinstance(value, dict) else {}
 
 
-def entries(value: Any) -> List[Any]:
+def entries(value: JSONValue) -> list[JSONValue]:
     """A record value that should be a list, or an empty one."""
-    return cast(List[Any], value) if isinstance(value, list) else []
+    return value if isinstance(value, list) else []
+
+
+def kept_record(entry: Item | Task) -> Record:
+    """The record `views.load_items(keep_records=True)` kept on an item or task."""
+    record = entry.get("record")
+    if record is None:
+        raise KeyError("record")
+    return record
 
 
 def href(target: Path, base: Path) -> str:
@@ -93,7 +104,7 @@ def href(target: Path, base: Path) -> str:
     return "/".join(quote(part) for part in Path(relative).as_posix().split("/"))
 
 
-def claim_view(value: Any) -> Optional[Dict[str, Any]]:
+def claim_view(value: JSONValue) -> ResultObject | None:
     from session_flow import store
     if not isinstance(value, dict):
         return None
@@ -107,7 +118,7 @@ def claim_view(value: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def result_view(value: Any) -> Optional[Dict[str, Any]]:
+def result_view(value: JSONValue) -> ResultObject | None:
     if not isinstance(value, dict):
         return None
     result = mapping(value)
@@ -118,10 +129,10 @@ def result_view(value: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def evidence_views(record: Record) -> List[Dict[str, Any]]:
+def evidence_views(record: Record) -> list[ResultObject]:
     """Every evidence entry, and whether it was gathered against the current scope fingerprint."""
     fingerprint: str = records.scope_fingerprint(record)
-    views: List[Dict[str, Any]] = []
+    views: list[ResultObject] = []
     for value in entries(record["metadata"].get(records.EVIDENCE_KEY)):
         if not isinstance(value, dict):
             continue
@@ -143,7 +154,7 @@ def evidence_views(record: Record) -> List[Dict[str, Any]]:
     return views
 
 
-def evidence_summary(evidence: List[Dict[str, Any]]) -> Dict[str, int]:
+def evidence_summary(evidence: list[ResultObject]) -> dict[str, int]:
     return {
         "current_pass": sum(1 for entry in evidence if entry["applies"] and entry["result"] == "pass"),
         "current_fail": sum(1 for entry in evidence if entry["applies"] and entry["result"] == "fail"),
@@ -152,7 +163,7 @@ def evidence_summary(evidence: List[Dict[str, Any]]) -> Dict[str, int]:
     }
 
 
-def acceptance_view(record: Record) -> Dict[str, Any]:
+def acceptance_view(record: Record) -> ResultObject:
     status = records.acceptance_status(record)
     held = mapping(record["metadata"].get(records.ACCEPTANCE_KEY))
     return {
@@ -165,7 +176,7 @@ def acceptance_view(record: Record) -> Dict[str, Any]:
     }
 
 
-def delivery_view(metadata: Record) -> Optional[Dict[str, Any]]:
+def delivery_view(metadata: JSONObject) -> ResultObject | None:
     if not isinstance(metadata.get(records.DELIVERY_KEY), dict):
         return None
     delivery = mapping(metadata.get(records.DELIVERY_KEY))
@@ -177,7 +188,7 @@ def delivery_view(metadata: Record) -> Optional[Dict[str, Any]]:
     }
 
 
-def timestamps(metadata: Record) -> List[str]:
+def timestamps(metadata: JSONObject) -> list[str]:
     """Every recorded time on a record, for its last change. No time of rendering is used."""
     from session_flow import store
     found = [
@@ -194,14 +205,14 @@ def timestamps(metadata: Record) -> List[str]:
     return [stamp for stamp in found if stamp]
 
 
-def assignment_view(metadata: Record) -> Optional[Dict[str, Any]]:
+def assignment_view(metadata: JSONObject) -> JSONObject | None:
     assignment = metadata.get("assignment")
     return mapping(assignment) if isinstance(assignment, dict) else None
 
 
-def lifecycles_by_name(items: List[Dict[str, Any]]) -> Dict[str, str]:
+def lifecycles_by_name(items: list[Item]) -> dict[str, str]:
     """The lifecycle of every loaded record, by `SEQ-NNN` and `SEQ-NNN/TASK`."""
-    known: Dict[str, str] = {}
+    known: dict[str, str] = {}
     for item in items:
         known[item["seq"]] = item["lifecycle"]
         for task in item["tasks"]:
@@ -209,9 +220,9 @@ def lifecycles_by_name(items: List[Dict[str, Any]]) -> Dict[str, str]:
     return known
 
 
-def task_view(item: Dict[str, Any], task: Dict[str, Any], known: Dict[str, str], base: Path) -> Dict[str, Any]:
+def task_view(item: Item, task: Task, known: dict[str, str], base: Path) -> ResultObject:
     from session_flow import store
-    record = task["record"]
+    record = kept_record(task)
     metadata = record["metadata"]
     depends_on = texts(metadata.get(store.DEPENDS_FIELD))
     waiting_on = [name for name in depends_on if known.get(name) not in TASK_STATES_DONE]
@@ -241,11 +252,11 @@ def task_view(item: Dict[str, Any], task: Dict[str, Any], known: Dict[str, str],
     }
 
 
-def command(label: str, text_: str) -> Dict[str, str]:
+def command(label: str, text_: str) -> dict[str, str]:
     return {"label": label, "command": text_}
 
 
-def suggested_commands(view: Dict[str, Any]) -> List[Dict[str, str]]:
+def suggested_commands(view: ResultObject) -> list[dict[str, str]]:
     """The commands to copy for an item in its state. The page runs none of them."""
     seq, lifecycle, tasks = view["seq"], view["lifecycle"], view["tasks"]
     if lifecycle == "captured":
@@ -278,25 +289,27 @@ def suggested_commands(view: Dict[str, Any]) -> List[Dict[str, str]]:
     return [command("Verify against the accepted scope", f"/session-verify {seq}")]
 
 
-def item_view(item: Dict[str, Any], known: Dict[str, str], base: Path) -> Dict[str, Any]:
+def item_view(item: Item, known: dict[str, str], base: Path) -> ResultObject:
     from session_flow import store
-    record = item["record"]
+    record = kept_record(item)
     metadata = record["metadata"]
     directory = Path(item["directory"])
     tasks = [task_view(item, task, known, base) for task in item["tasks"]]
     evidence = evidence_views(record)
     stamps = timestamps(metadata) + [
-        stamp for task in item["tasks"] for stamp in timestamps(task["record"]["metadata"])
+        stamp for task in item["tasks"] for stamp in timestamps(kept_record(task)["metadata"])
     ]
-    links: Dict[str, Optional[str]] = {"intent": href(directory / records.INTENT_FILE, base)}
+    links: dict[str, str | None] = {"intent": href(directory / records.INTENT_FILE, base)}
     for role, name in (("spec", SPEC_FILE), ("plan", PLAN_FILE)):
         links[role] = href(directory / name, base) if (directory / name).is_file() else None
     revision = metadata.get("revision")
-    view = {
+    view: ResultObject = {
         "seq": item["seq"],
         "title": item["title"],
         "lifecycle": item["lifecycle"],
-        "priority": item["priority"] if isinstance(item["priority"], str) else records.DEFAULT_PRIORITY,
+        "priority": item["priority"]
+        if isinstance(item["priority"], str)  # pyright: ignore[reportUnnecessaryIsInstance]  # defensive: library callers pass hand-built items
+        else records.DEFAULT_PRIORITY,
         "order": item["order"],
         "revision": revision if type(revision) is int else None,
         "origin": "auto" if item["auto"] else "requested",
@@ -324,7 +337,7 @@ def item_view(item: Dict[str, Any], known: Dict[str, str], base: Path) -> Dict[s
     return view
 
 
-def board_data(request: Dict[str, Any], items: List[Dict[str, Any]], path: Path) -> Dict[str, Any]:
+def board_data(request: Request, items: list[Item], path: Path) -> ResultObject:
     """The data the page renders: the loaded items in sequence order, with derived state."""
     base = path.parent
     known = lifecycles_by_name(items)
@@ -341,7 +354,7 @@ def board_data(request: Dict[str, Any], items: List[Dict[str, Any]], path: Path)
     }
 
 
-def embed_json(data: Any) -> str:
+def embed_json(data: object) -> str:
     """JSON that cannot end its script element, open a comment, or break a line in a script."""
     encoded = json.dumps(data, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return encoded.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
@@ -364,7 +377,7 @@ def read_asset(name: str) -> str:
     return (ASSETS_DIRECTORY / name).read_text(encoding="utf-8")
 
 
-def render_board(request: Dict[str, Any], items: List[Dict[str, Any]], path: Path) -> str:
+def render_board(request: Request, items: list[Item], path: Path) -> str:
     """Fill the page template in one pass, so no inserted text is read as a placeholder."""
     import html
     style, script = read_asset(STYLE_FILE), read_asset(SCRIPT_FILE)
@@ -386,7 +399,7 @@ def render_board(request: Dict[str, Any], items: List[Dict[str, Any]], path: Pat
     return page if page.endswith("\n") else page + "\n"
 
 
-def write_board(request: Dict[str, Any], items: List[Dict[str, Any]], write: Writer) -> Optional[Dict[str, Any]]:
+def write_board(request: Request, items: list[Item], write: Writer) -> ResultObject | None:
     """Render and write the board when one is wanted. A failure is reported, never raised.
 
     The board is written after the records and the other views, so a failure here must not
