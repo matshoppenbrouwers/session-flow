@@ -364,6 +364,7 @@ session-flow stores work records and curated lessons; it does not bundle convers
 - [Work Item Contract](references/work-item-contract.md) - Record shape, identity, lifecycle, and what each command may change
 - [Sequence Grammar](references/sequence-grammar.md) - What `render` emits, token by token
 - [Runtime Integration](references/runtime-integration.md) - Protocol, error codes, measured limitations
+- [Workspace Awareness](references/workspace-awareness.md) - Structured assignments, live claims, integration checks, workspace overview and retirement gates
 - [Customization Guide](references/customization-guide.md) - Override agents, paths, test runners, release tooling
 - [Goal Mode](references/goal-mode.md) - Autonomous coordination under a goal policy, its hard stops, and the `/goal` condition
 

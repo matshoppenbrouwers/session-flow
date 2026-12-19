@@ -51,17 +51,22 @@ does not relax overlap restrictions or widen allowed paths: the execution skill'
 overlap and approval rules still apply. Paths remain relative to the assigned source repository
 where that is how the task defines them; switching checkouts never grants additional files.
 
-After claiming, use `show` and `schema revise` to append an assignment note to the record's
-`body` through `revise`. Preserve its existing body and scope. The note names the claim actor,
-worker/session identity, source repository, remote/default branch, absolute checkout, branch,
-base SHA, canonical runtime project root, physical work root and namespace. Include any
-prerequisite branch. Use the current expected revision and check that acceptance still applies
-after the write. Do not change accepted scope or write claim/result fields through `revise`.
+After claiming, use `show` and `schema revise` to write the record's structured `assignment`
+through a `revise` metadata edit. It names the claim actor (`actor`), worker/session identity
+(`worker`), source repository (`repository`), remote/default branch (`target`), absolute checkout
+(`checkout`), `branch`, full base SHA (`base`), canonical runtime project root (`project_root`),
+physical work root (`work_root`) and `namespace`, plus any prerequisite branches
+(`prerequisites`). The runtime validates it and keeps a replaced assignment in
+`assignment_history`; [workspace awareness](workspace-awareness.md) has the field rules. Use the
+current expected revision and check that acceptance still applies after the write. Do not change
+accepted scope or write claim/result fields through `revise`. Notes the fields do not cover, such
+as an oracle's identity, stay in the record's `body`. Records from before the field keep their
+free-text note; `doctor` lists them as unstructured, and they stay valid.
 
 Independent sessions claim and report their own assignments. A delegated worker instead
 receives this context and its write boundary from the claiming coordinator, then reports back
 to that claim holder. It must not impersonate an independent holder or create a second claim.
-The coordinator writes the assignment note and result under the task's recorded actor.
+The coordinator writes the assignment and result under the task's recorded actor.
 
 ## Materialize acceptance tests in the assigned workspace
 
@@ -168,8 +173,9 @@ With the live integration claim, perform these checks before merging or publishi
    its history is ready. Leave the source branches and other writers' unfinished work intact.
 5. Integrate only the validated commits and run the combined checks. Prefer ancestry-preserving
    merges. If the repository requires squash or rebase, perform it in the integration workspace,
-   preserve the submitted heads, and record their mapping to the canonical result commits.
-   Never rewrite another writer's active branch. Record the integrated head and tested revision.
+   preserve the submitted heads, and record their mapping to the canonical result commits in each
+   source task's `assignment.integrated_as`. Never rewrite another writer's active branch. Record
+   the integrated head and tested revision.
 
 Before an authorized push, refresh the target observation. If the remote advanced, stop using
 the old candidate, incorporate the new canonical history under the assignment, and revalidate

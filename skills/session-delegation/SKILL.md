@@ -116,7 +116,7 @@ python3 -B "$ENTRYPOINT" --project-root "$PROJECT_ROOT" claim --seq SEQ-042 --ta
 A successful `claim` moves an `accepted` task to `active`; there is no separate `transition`. The payload needs no `operation`: the runtime generates one and returns it under `operation`. A `missing-authority` answer means someone already holds that assignment: stop that task and report the holder. A `stale-revision` answer means the record moved: re-read it and rebuild. If you may need to retry after an interruption, send your own `operation` id in the first call; then re-sending the identical payload with that id returns the prior result with `replayed: true`, and the claim it recorded still stands. Otherwise run `show` (and `reconcile` if the runtime reports a pending operation) before re-sending, because `expect_revision` makes a blind retry fail with `stale-revision`. Never reuse an id for a different payload.
 
 Before dispatch, follow [Start or resume a source workspace](../../references/git-workflow.md#start-or-resume-a-source-workspace)
-for each writer and record its assignment through `revise`. Pass the recorded source and runtime
+for each writer and record its structured `assignment` through `revise`. Pass the recorded source and runtime
 context in the payload. Workers report to the claiming coordinator; independently started sessions
 claim and report for themselves. Isolated checkouts preserve all existing overlap restrictions.
 

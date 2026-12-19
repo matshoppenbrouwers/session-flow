@@ -7,7 +7,7 @@ so validation and description cannot drift.
 
 from __future__ import annotations
 
-from . import InvalidRequestError, records, store
+from . import InvalidRequestError, assignment, records, store
 
 VALID_KEYS = {
     "capture": records.CAPTURE_KEYS,
@@ -86,8 +86,15 @@ def describe(command: str | None) -> dict:
             commands=sorted(VALID_KEYS),
         )
     required = list(REQUIRED[command])
-    return {
+    described = {
         "required": required,
         "optional": sorted(VALID_KEYS[command] - set(required)),
         "example": EXAMPLES[command],
     }
+    if command == "revise":
+        described["assignment"] = {
+            "required": list(assignment.REQUIRED_FIELDS),
+            "optional": sorted(assignment.OPTIONAL_FIELDS),
+            "example": {"expect_revision": 2, "metadata": {"assignment": assignment.EXAMPLE}},
+        }
+    return described

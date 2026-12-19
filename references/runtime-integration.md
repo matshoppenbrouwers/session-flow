@@ -307,6 +307,8 @@ are not observable here. A quoted approval is stored as sent: the runtime cannot
 
 In a `revise` metadata edit and in a `transition` change to an existing record, three fields belong to their own commands. `claim` and `result` are written only by `claim` and `record-result`, and `corrections` only grows through the `correction` key. A value that differs from the stored one is refused as `invalid-request`, and the message names the command to use. Sending the stored value unchanged is allowed, so a payload built from `show`'s `metadata` still works. The top-level `evidence` view in `show` adds an `applies` key per entry, so it cannot be sent back as `metadata.evidence`.
 
+`assignment` is written only through a `revise` metadata edit, which validates it and keeps a replaced value in `assignment_history`; a `transition` that changes `assignment`, and any edit that changes `assignment_history`, is refused as `invalid-request`. [Workspace awareness](workspace-awareness.md) has the field rules.
+
 `evidence` is append-only in `revise` and `transition`: the stored entries must come first, unchanged and in order, with new entries after them. Removing, editing or reordering an entry, or sending `null`, is refused as `invalid-request`.
 
 `format`, `namespace`, `seq` and `task` are identity fields, and `revision`, `acceptance` and `scope_checks` are runtime fields. In a `revise` edit or a `transition` change to an existing record, a value equal to the stored one is a no-op and a different value is refused: `invalid-identity` for `format`, `namespace`, `seq` and `task`, `invalid-request` for the rest. The message names what to use instead, such as `accept` for acceptance. `evidence: null` in a `revise` or `transition` patch is refused as `invalid-request`, whether or not entries are stored. An entry appended through `revise` or `transition` may not carry `source: "record-result"`. That marker is reserved for the entries the runtime builds in `record-result`, so an agent cannot append one, and a patch that tries is refused as `invalid-request`.
@@ -557,8 +559,9 @@ text, which is written for a person and may be reworded.
 - `plugin_version` — the semantic release, for reporting only.
 - `record_format` — the record format version this build reads.
 - `runtime` — `python`, `minimum_python`, `executable`, `package_root`, `install_instruction`.
-- `storage` — `work_root`, `work_root_present`, `sequence_path`, `commit_readiness`, and
-  `limitations`.
+- `storage` — `work_root`, `work_root_present`, `sequence_path`, `commit_readiness`,
+  `assignments` (records with a valid structured assignment, claimed task records with only a
+  body note, and records whose stored assignment is invalid), and `limitations`.
 - `commands` — per family, its handler and whether it is available.
 - `errors` — the code-to-description map above.
 - `continuation` — `autonomy`, `valid` and `error`: whether the `continuation` policy is in a mode the
