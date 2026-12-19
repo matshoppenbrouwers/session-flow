@@ -32,7 +32,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 ENTRYPOINT = Path(__file__).resolve().parent.parent / "session-flow.py"
 ACTOR_VARIABLE = "SESSION_FLOW_ACTOR"
@@ -81,11 +81,13 @@ def ask_runtime(project_root: str, document: dict[str, Any]) -> dict[str, Any] |
         answer: Any = json.loads(completed.stdout)
     except ValueError:
         return "the runtime did not answer in JSON (%s)" % (completed.stderr.strip() or "no diagnostic")
-    if not isinstance(answer, dict) or not answer.get("ok"):
-        error: Any = answer.get("error", {}) if isinstance(answer, dict) else {}
-        message: Any = error.get("message", "unknown error") if isinstance(error, dict) else "unknown error"
+    if not isinstance(answer, dict) or not cast("dict[str, Any]", answer).get("ok"):
+        error: Any = cast("dict[str, Any]", answer).get("error", {}) if isinstance(answer, dict) else {}
+        message: Any = (
+            cast("dict[str, Any]", error).get("message", "unknown error") if isinstance(error, dict) else "unknown error"
+        )
         return "the runtime refused the check: %s" % message
-    result: dict[str, Any] = answer["result"]
+    result: dict[str, Any] = cast("dict[str, Any]", answer)["result"]
     return result
 
 

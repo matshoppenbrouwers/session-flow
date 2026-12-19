@@ -10,16 +10,43 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, cast
 
 from . import InvalidRequestError, records, store
+
+if TYPE_CHECKING:
+    from typing import TypedDict
+
+    from session_flow._types import JSONValue, Request, ResultObject
+
+    class _LiveClaimRequired(TypedDict):
+        record: str
+        seq: str
+        task: str | None
+        actor: JSONValue
+        coordinator: JSONValue
+        host: JSONValue
+        claimed_at: JSONValue
+        allowed_paths: JSONValue
+        lifecycle: str
+
+    class LiveClaim(_LiveClaimRequired, total=False):
+        """One live claim as `live_claims` reports it; `own` is added by the `claims` command."""
+
+        own: bool
+
+    class _Conflict(TypedDict):
+        path: str
+        record: str
+        holder: JSONValue
+        held: list[str]
 
 CLAIMS_KEYS = frozenset({"actor", "paths", "root"})
 
 
-def live_claims(work_root: Path) -> list[dict[str, Any]]:
+def live_claims(work_root: Path) -> list[LiveClaim]:
     """One entry per live claim (present, no result, not done or cancelled), sorted by record."""
-    entries: list[dict[str, Any]] = []
+    entries: list[LiveClaim] = []
     for path in store.stored_record_paths(Path(work_root)):
         record = records.read_record(path)
         claim = store.live_claim(record)
@@ -42,7 +69,7 @@ def live_claims(work_root: Path) -> list[dict[str, Any]]:
     return sorted(entries, key=lambda entry: entry["record"])
 
 
-def held_scopes(entry: dict[str, Any]) -> list[str]:
+def held_scopes(entry: LiveClaim) -> list[str]:
     return store.claim_scopes({store.ALLOWED_PATHS_FIELD: entry["allowed_paths"]})
 
 
@@ -55,10 +82,10 @@ def path_forms(path: str, roots: list[str]) -> list[str]:
 
 
 def conflicts(
-    entries: list[dict[str, Any]], paths: list[str], actor: str | None, roots: list[str]
-) -> list[dict[str, Any]]:
+    entries: list[LiveClaim], paths: list[str], actor: str | None, roots: list[str]
+) -> list[_Conflict]:
     """Each path that another actor's live claim covers, once per conflicting record."""
-    found: list[dict[str, Any]] = []
+    found: list[_Conflict] = []
     for path in paths:
         forms = path_forms(path, roots)
         for entry in entries:
@@ -78,19 +105,20 @@ def checked_roots(root: object) -> list[str]:
     return sorted({os.path.normpath(root), os.path.realpath(root)})
 
 
-def checked_paths(paths: object) -> list[str]:
+def checked_paths(paths: JSONValue) -> list[str]:
     if not isinstance(paths, list) or any(not isinstance(path, str) or not path.strip() for path in paths):
         raise InvalidRequestError("`paths` must be a list of non-empty paths to check", field="paths")
-    return list(paths)
+    # every entry was checked to be a non-empty string above
+    return list(cast("list[str]", paths))
 
 
-def claims(request: dict[str, Any]) -> dict[str, Any]:
+def claims(request: Request) -> ResultObject:
     """The `claims` command: list live claims, or check paths against other actors' claims.
 
     Overlap is data, never an error: the command answers `ok` either way.
     """
-    payload = request.get("input")
-    payload = {} if payload is None else payload
+    supplied: JSONValue = request.get("input")
+    payload: JSONValue = {} if supplied is None else supplied
     if not isinstance(payload, dict):
         raise InvalidRequestError("the `claims` payload must be a JSON object")
     records.check_payload_keys(payload, "claims", CLAIMS_KEYS)
@@ -99,7 +127,7 @@ def claims(request: dict[str, Any]) -> dict[str, Any]:
         raise InvalidRequestError("`actor` must name the claim actor whose own claims do not count", field="actor")
     work_root = store.resolved_work_root(request)
     entries = live_claims(work_root)
-    answer: dict[str, Any] = {"work_root": str(work_root), "claims": entries}
+    answer: ResultObject = {"work_root": str(work_root), "claims": entries}
     if actor is not None or "paths" in payload:
         answer["actor"] = actor
     if actor is not None:

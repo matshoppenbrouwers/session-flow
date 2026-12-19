@@ -17,7 +17,7 @@ from __future__ import annotations
 import posixpath
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 from session_flow import (
     InvalidPolicyError,
@@ -27,7 +27,26 @@ from session_flow import (
 )
 
 if TYPE_CHECKING:
-    from session_flow._types import GoalPolicy, Identity, JSONObject, JSONValue, Record, RecordContent, Request, ResultObject
+    from typing import Literal, TypedDict
+
+    from session_flow._types import (
+        GoalPolicy,
+        GoalScope,
+        Identity,
+        JSONObject,
+        JSONValue,
+        Record,
+        RecordContent,
+        Request,
+        ResultObject,
+    )
+
+    class _Spent(TypedDict):
+        """What `spent` counts from the records: claimed items, tasks and their names."""
+
+        items: int
+        tasks: int
+        identities: list[str]
 
 POLICY_KEY = "continuation"
 AUTONOMY_KEY = "autonomy"
@@ -81,16 +100,17 @@ def overlaps(one: str, other: str) -> bool:
     return inside(one, other) or inside(other, one)
 
 
-def refuse(field: str, message: str, **detail: Any) -> InvalidPolicyError:
+def refuse(field: str, message: str, **detail: object) -> InvalidPolicyError:
     return InvalidPolicyError(f"the continuation policy's {message}; {FIX}", field=field, **detail)
 
 
-def configured_policy(request: dict[str, Any]) -> Any:
+def configured_policy(request: Request) -> JSONValue:
     config = request.get("config")
-    return config.get(POLICY_KEY) if isinstance(config, dict) else None
+    # defensive: library callers and tests pass a request whose config is not an object
+    return config.get(POLICY_KEY) if isinstance(config, dict) else None  # pyright: ignore[reportUnnecessaryIsInstance]
 
 
-def autonomy_of(policy: Any) -> str:
+def autonomy_of(policy: JSONValue) -> str:
     """The mode a stored policy asks for. Absent autonomy is guided; anything unknown is refused."""
     if not isinstance(policy, dict) or AUTONOMY_KEY not in policy:
         return AUTONOMY_GUIDED
@@ -105,7 +125,7 @@ def autonomy_of(policy: Any) -> str:
     return str(autonomy)
 
 
-def checked_authority(policy: dict[str, Any]) -> dict[str, Any]:
+def checked_authority(policy: JSONObject) -> dict[str, str]:
     authority = policy.get("authority")
     if not isinstance(authority, dict):
         raise refuse("authority", "`authority` must be an object naming a `source` and its `revision`")
@@ -124,7 +144,7 @@ def checked_authority(policy: dict[str, Any]) -> dict[str, Any]:
     return {"source": source.strip(), "revision": revision.strip()}
 
 
-def checked_seq(value: Any) -> Any:
+def checked_seq(value: JSONValue) -> str | list[str]:
     if value == SCOPE_ALL_ACCEPTED:
         return SCOPE_ALL_ACCEPTED
     if not isinstance(value, list) or not value:
@@ -139,7 +159,7 @@ def checked_seq(value: Any) -> Any:
         raise refuse("scope.seq", f"`scope.seq` holds an entry that is not an identity ({error})") from error
 
 
-def checked_actions(value: Any) -> list[str]:
+def checked_actions(value: JSONValue) -> list[str]:
     if not isinstance(value, list) or not value or any(not isinstance(entry, str) for entry in value):
         raise refuse(
             "scope.actions",
@@ -160,17 +180,17 @@ def checked_actions(value: Any) -> list[str]:
                 f"{', '.join(GOAL_ACTIONS)}",
                 action=action,
             )
-    return list(dict.fromkeys(value))
+    return list(dict.fromkeys(cast("list[str]", value)))  # every entry was checked to be a string above
 
 
-def checked_scope(policy: dict[str, Any]) -> dict[str, Any]:
+def checked_scope(policy: JSONObject) -> GoalScope:
     scope = policy.get("scope")
     if not isinstance(scope, dict):
         raise refuse("scope", "`scope` must be an object with `seq` and `actions`")
     return {"seq": checked_seq(scope.get("seq")), "actions": checked_actions(scope.get("actions"))}
 
 
-def positive_count(capacity: dict[str, Any], key: str) -> int | None:
+def positive_count(capacity: JSONObject, key: str) -> int | None:
     value = capacity.get(key)
     if value is None:
         return None
@@ -179,7 +199,7 @@ def positive_count(capacity: dict[str, Any], key: str) -> int | None:
     return value
 
 
-def checked_capacity(policy: dict[str, Any]) -> dict[str, Any]:
+def checked_capacity(policy: JSONObject) -> dict[str, int | None]:
     capacity = policy.get("capacity")
     if not isinstance(capacity, dict):
         raise refuse("capacity", "`capacity` must be an object with `turns` and `items` or `tasks`")
@@ -205,10 +225,11 @@ def checked_capacity(policy: dict[str, Any]) -> dict[str, Any]:
     return counted
 
 
-def relative_to_project(request: dict[str, Any], key: str) -> str | None:
+def relative_to_project(request: Request, key: Literal["work_root", "sequence_path"]) -> str | None:
     """A configured path relative to the project root, or None when it lies outside it."""
     value, root = request.get(key), request.get("project_root")
-    if not (isinstance(value, str) and isinstance(root, str)):
+    # defensive: library callers and tests pass a request without a string project root
+    if not (isinstance(value, str) and isinstance(root, str)):  # pyright: ignore[reportUnnecessaryIsInstance]
         return None
     try:
         return Path(value).resolve().relative_to(Path(root).resolve()).as_posix()
@@ -216,12 +237,12 @@ def relative_to_project(request: dict[str, Any], key: str) -> str | None:
         return None
 
 
-def protected_paths(request: dict[str, Any]) -> list[str]:
+def protected_paths(request: Request) -> list[str]:
     configured = [relative_to_project(request, key) for key in ("work_root", "sequence_path")]
     return list(PROTECTED_PATHS) + [path for path in configured if path and path != "."]
 
 
-def checked_entry(entry: Any, protected: list[str]) -> str:
+def checked_entry(entry: JSONValue, protected: list[str]) -> str:
     if not isinstance(entry, str) or not entry.strip():
         raise refuse("envelope", "`envelope` entries must be non-empty paths", entry=entry)
     raw = entry.strip().replace("\\", "/")
@@ -249,7 +270,7 @@ def checked_entry(entry: Any, protected: list[str]) -> str:
     return path
 
 
-def checked_envelope(request: dict[str, Any], policy: dict[str, Any]) -> list[str]:
+def checked_envelope(request: Request, policy: JSONObject) -> list[str]:
     envelope = policy.get("envelope")
     if not isinstance(envelope, list) or not envelope:
         raise refuse(
@@ -260,24 +281,25 @@ def checked_envelope(request: dict[str, Any], policy: dict[str, Any]) -> list[st
     return list(dict.fromkeys(checked_entry(entry, protected) for entry in envelope))
 
 
-def checked_stop_conditions(policy: dict[str, Any]) -> list[str]:
+def checked_stop_conditions(policy: JSONObject) -> list[str]:
     conditions = policy.get("stop_conditions")
     if not isinstance(conditions, list) or any(entry not in STOP_CONDITIONS for entry in conditions):
         raise refuse(
             "stop_conditions",
             f"`stop_conditions` must be a list (it may be empty) holding only {', '.join(STOP_CONDITIONS)}",
         )
-    return list(conditions)
+    return list(cast("list[str]", conditions))  # every entry is one of STOP_CONDITIONS
 
 
-def checked_hard_stops(policy: dict[str, Any]) -> list[str]:
+def checked_hard_stops(policy: JSONObject) -> list[str]:
     extra = policy.get("hard_stops", [])
     if not isinstance(extra, list) or any(not (isinstance(entry, str) and entry.strip()) for entry in extra):
         raise refuse(
             "hard_stops",
             "`hard_stops` must be a list of names; it adds stops and never removes the fixed ones",
         )
-    return list(dict.fromkeys(list(HARD_STOPS) + [entry.strip() for entry in extra]))
+    names = cast("list[str]", extra)  # every entry was checked to be a string above
+    return list(dict.fromkeys(list(HARD_STOPS) + [entry.strip() for entry in names]))
 
 
 def goal_policy(request: Request) -> GoalPolicy | None:
@@ -304,7 +326,7 @@ def goal_policy(request: Request) -> GoalPolicy | None:
     }
 
 
-def covers(request: dict[str, Any], goal: dict[str, Any], seq: str) -> bool:
+def covers(request: Request, goal: GoalPolicy, seq: str) -> bool:
     """Whether the run may take this item: it is named, or the scope is every accepted item."""
     if goal["scope"]["seq"] != SCOPE_ALL_ACCEPTED:
         return seq in goal["scope"]["seq"]
@@ -314,12 +336,12 @@ def covers(request: dict[str, Any], goal: dict[str, Any], seq: str) -> bool:
     return bool(records.acceptance_status(records.read_record(path))["applies"])
 
 
-def inside_envelope(goal: dict[str, Any], path: str) -> bool:
+def inside_envelope(goal: GoalPolicy, path: str) -> bool:
     candidate = normalized_path(path)
     return any(inside(candidate, entry) for entry in goal["envelope"])
 
 
-def stamped_by(record: dict[str, Any], goal: dict[str, Any]) -> bool:
+def stamped_by(record: Record, goal: GoalPolicy) -> bool:
     claim = record["metadata"].get(CLAIM_FIELD)
     stamp = claim.get(CLAIM_POLICY_FIELD) if isinstance(claim, dict) else None
     return (
@@ -329,12 +351,12 @@ def stamped_by(record: dict[str, Any], goal: dict[str, Any]) -> bool:
     )
 
 
-def spent(request: dict[str, Any], goal: dict[str, Any]) -> dict[str, Any]:
+def spent(request: Request, goal: GoalPolicy) -> _Spent:
     """The items and tasks claimed under this policy revision, read from the records themselves."""
     from session_flow import store
 
     work_root = Path(request["work_root"])
-    identities = []
+    identities: list[str] = []
     if work_root.is_dir():
         for path in store.stored_record_paths(work_root):
             record = records.read_record(path)
@@ -347,22 +369,23 @@ def spent(request: dict[str, Any], goal: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def remaining(goal: dict[str, Any], used: dict[str, Any]) -> dict[str, Any]:
+def remaining(goal: GoalPolicy, used: _Spent) -> dict[str, int | None]:
     capacity = goal["capacity"]
+    items, tasks = capacity["items"], capacity["tasks"]
     return {
-        key: None if capacity[key] is None else max(capacity[key] - used[key], 0)
-        for key in ("items", "tasks")
+        "items": None if items is None else max(items - used["items"], 0),
+        "tasks": None if tasks is None else max(tasks - used["tasks"], 0),
     }
 
 
-def stored_paths(record: dict[str, Any]) -> list[str]:
+def stored_paths(record: RecordContent) -> list[str]:
     entries = record["metadata"].get(ALLOWED_PATHS_FIELD)
     if not isinstance(entries, list):
         return []
     return [normalized_path(entry) for entry in entries if isinstance(entry, str)]
 
 
-def check_capacity(request: dict[str, Any], goal: dict[str, Any], target: dict[str, Any]) -> None:
+def check_capacity(request: Request, goal: GoalPolicy, target: Identity) -> None:
     used = spent(request, goal)
     name = records.record_name(target)
     if name in used["identities"]:
@@ -417,7 +440,7 @@ def check_claim(request: Request, goal: GoalPolicy | None, current: Record, targ
     return {"autonomy": AUTONOMY_GOAL, **goal["authority"]}
 
 
-def cites_policy(correction: Any) -> bool:
+def cites_policy(correction: JSONValue) -> bool:
     if not isinstance(correction, dict):
         return False
     authority = correction.get("authority")
@@ -425,7 +448,7 @@ def cites_policy(correction: Any) -> bool:
     return isinstance(source, str) and source.strip().lower() == POLICY_AUTHORITY_SOURCE
 
 
-def check_policy_widening(request: dict[str, Any], goal: dict[str, Any] | None, name: str, seq: str, added: list[str], correction: dict[str, Any]) -> None:
+def check_policy_widening(request: Request, goal: GoalPolicy | None, name: str, seq: str, added: list[str], correction: JSONObject) -> None:
     actor = correction.get("actor")
     if not (isinstance(actor, str) and actor.strip()):
         raise MissingAuthorityError(
@@ -436,7 +459,8 @@ def check_policy_widening(request: dict[str, Any], goal: dict[str, Any] | None, 
             f"no goal-mode continuation policy is in force, so `{POLICY_AUTHORITY_SOURCE}` cannot "
             f"authorize widening {name}; ask the user and quote their approval in `correction`"
         )
-    cited = correction["authority"].get("revision")
+    # `cites_policy` found `authority` to be an object before this function was called
+    cited = cast("JSONObject", correction["authority"]).get("revision")
     if cited != goal["authority"]["revision"]:
         raise MissingAuthorityError(
             f"the correction cites policy revision {cited!r}, and the policy in force is revision "
@@ -476,7 +500,8 @@ def check_widening(request: Request, current: Record, updated: RecordContent, co
     name = records.record_name(current["identity"])
     seq = current["identity"]["seq"]
     if citing:
-        return check_policy_widening(request, goal, name, seq, added, correction)
+        # `cites_policy` returned True, so the correction is an object
+        return check_policy_widening(request, goal, name, seq, added, cast("JSONObject", correction))
     if goal is None or not covers(request, goal, seq):
         return None
     if not correction:
@@ -494,15 +519,15 @@ def report(request: Request) -> ResultObject:
     """The `policy` command: the mode in force, the validated goal policy, and what is spent."""
     stored = configured_policy(request)
     goal = goal_policy(request)
-    answer: dict[str, Any] = {"autonomy": autonomy_of(stored), "policy": stored, "goal": None, "covers": None}
+    answer: ResultObject = {"autonomy": autonomy_of(stored), "policy": stored, "goal": None, "covers": None}
     if goal is None:
         return answer
     used = spent(request, goal)
-    answer["goal"] = dict(
-        goal,
-        spent={"items": used["items"], "tasks": used["tasks"]},
-        remaining=remaining(goal, used),
-    )
+    answer["goal"] = {
+        **goal,
+        "spent": {"items": used["items"], "tasks": used["tasks"]},
+        "remaining": remaining(goal, used),
+    }
     if request.get("seq"):
         seq = records.parse_item_id(request["seq"])
         answer["covers"] = {"seq": seq, "covered": covers(request, goal, seq)}
