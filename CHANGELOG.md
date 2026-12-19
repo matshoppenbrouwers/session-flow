@@ -1,5 +1,178 @@
 # Changelog
 
+## 3.5.0 (2026-12-19)
+
+### Goal mode
+
+- The `continuation` policy in `.session-flow.json` takes `"autonomy": "goal"`, so a strong
+  coordinator can carry accepted work to a verified result without coming back to you between
+  steps. It dispatches each wave as soon as its prerequisites are done, records the results, runs
+  post-implementation and verification without their confirmation questions, repairs a failing
+  verification up to twice, and takes the next item the policy allows. Before, every task set,
+  every widening of `allowed_paths` and every verification matrix waited for you. With the
+  setting absent or `"guided"`, every skill behaves as before.
+- A goal policy names the items the run may take, a capacity in items, tasks and turns, and a path
+  envelope. Inside the envelope a task's `allowed_paths` may be widened with the policy recorded
+  as provenance, where guided mode needs your approval quoted in your words.
+- The runtime validates the policy and enforces part of it. The new read-only `policy` command
+  and `doctor` report it. A malformed policy is refused as the new error `invalid-policy`: an
+  unknown mode, a missing scope, capacity or envelope, a token budget (the runtime cannot observe
+  tokens), a delivery action such as `push` or `accept`, or an envelope that escapes the project,
+  names the whole project, or covers `.git`, `.github`, `.claude`, `.codex`,
+  `.session-flow.json`, `CLAUDE.md`, `AGENTS.md`, the work root or the sequence view. For records
+  the policy covers, `claim`, `revise` and `transition` refuse a path outside the envelope and a
+  claim past the capacity as `missing-authority`.
+- Acceptance, every push, deployment, release actions and live data writes stay with you. The run
+  ends at a named hard stop with the smallest next action, and the policy is never accepted as
+  the authority for an acceptance, a same-meaning decision or a claim takeover. A goal run also
+  never brings back deferred or cancelled work and never defers or cancels accepted work.
+- In Claude Code the coordinator writes a `/goal` condition from the records. In Codex it applies
+  the same end state and turn bound itself; the Codex section could not be checked against
+  OpenAI's documentation and says so.
+- Everything a goal run does differently is in the new `references/goal-mode.md`. Four skills
+  (`/session-delegation`, `/session-next`, `/session-verify`, `/session-post-implementation`)
+  carry one identical line that points to it.
+
+Three limits are stated in the reference. Records the policy does not cover keep guided
+behaviour, so a second session on the same work root is not bound by the run. The runtime cannot
+count turns. And an actor is self-declared, so the rules about parked work and about quoting only
+approvals you gave are instructions to the coordinator, not runtime checks.
+
+### Backlog board
+
+- `render --html` writes a read-only HTML backlog board, `board.html` beside the generated
+  sequence. It is one self-contained page that opens from disk with no build step and no network
+  access, under a strict Content-Security-Policy. It has a board with a column per lifecycle
+  state and a Parked section, a list you can filter and sort by state, priority, kind, origin and
+  last change, search on `/`, and light and dark themes. Before, the backlog could be read only
+  as the text `SEQUENCE.md` or the `/session-status` report.
+- Selecting an item shows its scope and intent, links to `intent.md`, `spec.md` and `plan.md`,
+  its tasks with their prerequisites and allowed paths, the current claim, results, evidence
+  marked current or stale against the accepted scope, and the delivery receipt.
+- In place of editing, the board offers the next command to run, such as
+  `/session-delegation SEQ-042 A1 A2` or `/session-verify SEQ-042`, ready to copy. Records still
+  change only through the runtime.
+- Set `paths.board` in `.session-flow.json` to have every write refresh the board, and turn on
+  Live in the page to watch a run as results are recorded. The runtime never commits the board;
+  add it to `.gitignore`.
+
+### Workspace awareness
+
+- Task records can carry a structured `assignment`: the claim actor, source repository, target
+  branch, absolute checkout, branch, base SHA, runtime project root, physical work root and
+  namespace, written through `revise` and validated there. Before, these details were a free-text
+  note in the record body that no check could read. A replaced assignment is kept in
+  `assignment_history`. Records with only the old note stay valid, and `doctor` lists them as
+  unstructured, beside any assignment it would refuse.
+- The new read-only `integrated` command checks whether a task's tested commit landed in the
+  target branch, including after a squash or rebase, where ancestry gives the wrong answer. It
+  tries same-commit, ancestor, no-added-changes, trees-match, merge-adds-nothing and
+  squash-patch-id in turn, and names the check that matched, the target SHA it observed and any
+  check it skipped. It takes explicit values or a task identity, and never fetches or modifies
+  the repository. Before, the integrator judged this by eye.
+- The new read-only `workspaces` command lists the worktrees of every assigned repository with
+  their holder, branch, HEAD, dirty state, ahead and behind counts, and whether HEAD still matches
+  the recorded result. It flags unassigned worktrees, assignments without a worktree, a HEAD that
+  moved after the result, and workspaces ready to retire.
+- The new `retire` command reports, as a dry run, whether a source workspace may be retired: one
+  verdict each for integrated, unchanged, clean, not protected, no live claim and recorded
+  mapping, and the exact commands an authorised holder would run. Branch deletion is reported as
+  a compare-and-swap `git update-ref -d`, so a branch that moved after the check is kept. The
+  runtime never removes anything, and a payload that asks it to is refused. Before, no procedure
+  checked these conditions, and a plain `git worktree remove` with `git branch -D` could delete
+  work added after the handoff.
+- The new read-only `claims` command lists the live claims and checks a list of paths against
+  other actors' claims, with the same overlap rule as `claim`. A sample Git pre-commit hook,
+  `scripts/session_flow/pre_commit_claims.py`, uses it to warn about a commit that touches another
+  actor's claimed paths, or to block it if you opt in. It is never installed automatically, reads
+  the committing actor from `SESSION_FLOW_ACTOR`, and covers only commits from a checkout that
+  has the hook. Before, nothing noticed a session writing a file another actor held.
+
+On Git older than 2.38 `integrated` skips the merge-tree check and can answer `not-integrated`
+for a merge that only that check would recognise; the skipped check is listed. Past a 500-commit
+walk the squash check answers unknown, not false. The record format stays at 1: a 3.4.0 runtime
+reads a record that carries an `assignment` but does not validate the field, so update every
+installation before relying on it.
+
+### Fixes
+
+- Cancelling or deferring a captured work item no longer needs a claim. Before, `transition`
+  refused it with `missing-authority`, and the only route was to accept, claim and then cancel,
+  which recorded an acceptance for a scope that had just been rejected. A payload that names its
+  `actor` now moves a captured item to `deferred` or `cancelled` directly, and the same applies
+  to moves out of `deferred` and `cancelled`.
+- A move to `deferred` or `cancelled` releases the record's claim, so `show` no longer reports a
+  holder on retired work and its paths are no longer fenced. A new test reads the transition
+  table from the work-item contract and checks every pair against the runtime, so the two cannot
+  drift apart again.
+- `capture`, `revise` and `transition` treat `scope` and `body` by one rule: a missing or null
+  value means not sent, text is used, and anything else is refused as `invalid-request` naming
+  the field. Before, `capture` and `transition` answered `internal` for a `body` or `scope` that
+  is not text, and `revise` ignored the value and answered ok. A caller that relied on `revise`
+  ignoring such a value now gets a refusal. A `transition` refuses the value before it reserves
+  an identity.
+- `import` refuses a payload that is not an object and a `source` that is not a path, and
+  `capture` refuses a `provenance` that is not an object, each as `invalid-request`. Before, each
+  answered `internal`.
+- `render` and `select` no longer answer `internal` for the whole work root when one hand-edited
+  record has a `title` that is not text or a `links` that is not a list. A `title`,
+  `annotations`, `links`, `notes` or `priority` of the wrong type now takes the default of a
+  missing field. Before, a numeric `priority` was printed as it stood and a text `annotations`
+  was split into one annotation per character.
+- A hand-edited `corrections` that is not a list is kept whole as one entry when `revise` or
+  `transition` appends to it; `scope_checks` and `evidence` follow the same rule. Before, a text
+  value was split into characters and an object was reduced to its keys. A registry document
+  that is not an object reads as unregistered, and a journaled result that is not an object
+  replays as empty.
+
+An accepted item that nobody has started can still be deferred or cancelled only by claiming it
+first. The contract's table and its prose disagree on that case, so the behaviour is unchanged.
+
+### Performance
+
+- Read-only commands start faster. `select` no longer loads the write path, and `schema` no
+  longer loads the record store to describe a payload. On a 200-item work root `select` takes
+  about 69 ms where it took 86, and `schema` 44 ms where it took 54. Without compiled bytecode,
+  which is how an installed plugin runs, the times are about 96 ms against 140 and 56 ms against
+  91. `render` and the mutating commands are 3 to 10 ms faster.
+- A `claim` checks other live claims faster: the scan resolved the claimed record's own path once
+  for every record in the work root, and now resolves it once.
+
+A record cache, fewer Git calls per commit and bytecode compiled at install were measured and
+left out. A mutation already reads each record once, the Git calls cost at most 6 ms, and
+installs ship no `__pycache__` by design.
+
+### Instructions
+
+- `/session-post-implementation` no longer suggests finding an installed plugin by searching the
+  filesystem, which the runtime reference forbids, and its failing-test step no longer reads as
+  permission to edit an acceptance test.
+- `/session-delegation` resolves the simplifier agent the way post-implementation does, and the
+  workflow overview's description of delegation's pause matches the skill.
+- Two read-everything-first steps are gone, and `/session-next` no longer asks for a test that
+  only restates a small, reversible change an existing test already covers.
+- Capitalised emphasis in five agents and skills is written in plain case.
+
+Skill descriptions and the longer duplicated passages were left as they are: nothing here can
+show that triggering and behaviour stay the same after a trim.
+
+### For contributors
+
+- The runtime is type-checked. `pyrightconfig.json` checks `scripts/` with pyright at `strict`
+  and `tests/` and `dev/` at `basic`, against Python 3.9, so nothing newer than the supported
+  floor can reach code that runs. `CONTRIBUTING.md` has the command. pyright is a development
+  tool only: installing or running session-flow never needs it, and `tests/test_typecheck.py`
+  runs it when it is on `PATH` and skips otherwise.
+- The shapes that cross module boundaries have names in `session_flow/_types.py`. The type
+  checker reads them; the runtime never loads the module.
+- A new test measures every skill, agent and command, and the descriptions that load in every
+  session, in bytes and estimated tokens, and fails when one grows past a ceiling about a quarter
+  above today's size. `python3 tests/test_token_baseline.py --report` prints the table.
+- `dev/skill_usage_report.py` sums billed input, cache and output usage per session-flow skill
+  invocation from local Claude Code transcripts. It is not installed with the plugin.
+- Three test modules failed to import on Python 3.9, so their 75 tests never ran on the supported
+  floor. They import now.
+
 ## 3.4.0 (2026-12-07)
 
 ### Changes
