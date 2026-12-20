@@ -275,6 +275,50 @@ class ReportedCasesTest(StoreCase):
             "transition", self.transition_document("captured", _store_tests.FIXTURE_COORDINATOR)))
         self.assertEqual("captured", self.record_metadata()["lifecycle"])
 
+    def applies(self) -> bool:
+        return records.acceptance_status(records.read_record(store.record_path(self.root, "SEQ-001", None)))["applies"]
+
+    def test_parked_work_comes_back_without_the_acceptance_it_had(self):
+        routes = (
+            ("deferred", ("accepted",)),
+            ("deferred", ("captured", "accepted")),
+            ("cancelled", ("captured", "accepted")),
+        )
+        for parked, route in routes:
+            with self.subTest(parked=parked, route=route):
+                self.setUp()
+                self.drop_claim()
+                self.accept_fixture()
+                self.patch_record({"lifecycle": parked})
+                self.assertTrue(self.applies())
+                for target in route:
+                    document = dict(self.transition_document(target, OTHER), correction=CORRECTION)
+                    store.transition(self.request("transition", document))
+                self.assertEqual("accepted", self.record_metadata()["lifecycle"])
+                self.assertNotIn("acceptance", self.record_metadata())
+                self.assertFalse(self.applies(), "the old acceptance must not be carried forward")
+
+    def test_revise_does_not_carry_the_acceptance_out_of_deferred_either(self):
+        self.drop_claim()
+        self.accept_fixture()
+        self.patch_record({"lifecycle": "deferred"})
+        document = {"actor": OTHER, "expect_revision": self.record_metadata()["revision"],
+                    "metadata": {"lifecycle": "accepted"}}
+        store.revise(self.request("revise", document, seq="SEQ-001"))
+        self.assertFalse(self.applies())
+
+    def test_accept_brings_deferred_work_back_with_a_new_acceptance(self):
+        self.drop_claim()
+        self.accept_fixture()
+        self.patch_record({"lifecycle": "deferred"})
+        document = {"actor": DECIDER, "authority": AUTHORITY, "scope": ["implement"],
+                    "expect_revision": self.record_metadata()["revision"]}
+        store.accept(self.request("accept", document, seq="SEQ-001"))
+        metadata = self.record_metadata()
+        self.assertEqual("accepted", metadata["lifecycle"])
+        self.assertEqual(DECIDER, metadata["acceptance"]["actor"])
+        self.assertTrue(self.applies())
+
 
 if __name__ == "__main__":
     unittest.main()

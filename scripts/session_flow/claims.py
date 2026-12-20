@@ -69,8 +69,12 @@ def live_claims(work_root: Path) -> list[LiveClaim]:
     return sorted(entries, key=lambda entry: entry["record"])
 
 
-def held_scopes(entry: LiveClaim) -> list[str]:
-    return store.claim_scopes({store.ALLOWED_PATHS_FIELD: entry["allowed_paths"]})
+def held_scopes(entry: LiveClaim, project_root: str) -> list[str]:
+    """A claim's paths as recorded and, for a relative one, under the project root it is relative to,
+    so a path checked from a repository that holds the project in a subdirectory still meets it."""
+    scopes = store.claim_scopes({store.ALLOWED_PATHS_FIELD: entry["allowed_paths"]})
+    absolute = [store.normalized_scope(os.path.join(project_root, scope)) for scope in scopes if not os.path.isabs(scope)]
+    return scopes + absolute
 
 
 def path_forms(path: str, roots: list[str]) -> list[str]:
@@ -82,7 +86,7 @@ def path_forms(path: str, roots: list[str]) -> list[str]:
 
 
 def conflicts(
-    entries: list[LiveClaim], paths: list[str], actor: str | None, roots: list[str]
+    entries: list[LiveClaim], paths: list[str], actor: str | None, roots: list[str], project_root: str
 ) -> list[_Conflict]:
     """Each path that another actor's live claim covers, once per conflicting record."""
     found: list[_Conflict] = []
@@ -91,7 +95,7 @@ def conflicts(
         for entry in entries:
             if actor is not None and entry["actor"] == actor:
                 continue
-            held = store.shared_scopes(held_scopes(entry), forms)
+            held = store.shared_scopes(held_scopes(entry, project_root), forms)
             if held:
                 found.append({"path": path, "record": entry["record"], "holder": entry["actor"], "held": held})
     return found
@@ -117,11 +121,7 @@ def claims(request: Request) -> ResultObject:
 
     Overlap is data, never an error: the command answers `ok` either way.
     """
-    supplied: JSONValue = request.get("input")
-    payload: JSONValue = {} if supplied is None else supplied
-    if not isinstance(payload, dict):
-        raise InvalidRequestError("the `claims` payload must be a JSON object")
-    records.check_payload_keys(payload, "claims", CLAIMS_KEYS)
+    payload = records.optional_payload(request, "claims", CLAIMS_KEYS)
     actor = payload.get("actor")
     if actor is not None and (not isinstance(actor, str) or not actor):
         raise InvalidRequestError("`actor` must name the claim actor whose own claims do not count", field="actor")
@@ -136,7 +136,7 @@ def claims(request: Request) -> ResultObject:
     if "paths" in payload:
         paths = checked_paths(payload["paths"])
         roots = checked_roots(payload.get("root"))
-        found = conflicts(entries, paths, actor, roots)
+        found = conflicts(entries, paths, actor, roots, os.path.realpath(request["project_root"]))
         answer["checked"] = sorted({form for path in paths for form in path_forms(path, roots)})
         answer["conflicts"] = found
         answer["overlap"] = bool(found)

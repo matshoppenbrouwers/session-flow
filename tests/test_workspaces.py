@@ -218,6 +218,23 @@ class RetireTest(WorkspaceCase):
         completed, answer = self.run_cli("retire", None, "--seq", "SEQ-001", "--task", "E1")
         self.assertEqual("invalid-request", answer["error"]["code"])
 
+    def test_an_identity_with_another_workspace_is_refused(self):
+        squash = self.repo.squash_into_main("task-a")
+        self.map_a(squash)
+        completed, answer = self.run_cli("retire", {"checkout": str(self.stray)}, "--seq", "SEQ-001", "--task", "A1")
+        self.assertEqual("invalid-request", answer["error"]["code"])
+        self.assertEqual("checkout", answer["error"]["detail"]["field"])
+        self.assertEqual("ready", self.retire(document={"checkout": str(self.a)})["verdict"])
+
+    def test_a_target_branch_with_a_slash_is_protected(self):
+        release = self.repo.home / "release"
+        git(self.repo.root, "worktree", "add", "-q", "-b", "release/1.0", str(release), "main")
+        for target in ("release/1.0", "refs/heads/release/1.0", "origin/release/1.0"):
+            with self.subTest(target=target):
+                gate = self.call("retire", {"checkout": str(release), "target": target})["gates"][3]
+                self.assertEqual("refuse", gate["verdict"])
+                self.assertIn("is the target's branch", gate["reason"])
+
     def test_execution_is_refused_and_never_mistaken_for_permission(self):
         for document in ({"dry_run": False}, {"execute": True}, {"apply": True}, {"force": True}, {"dry_run": "yes"}):
             with self.subTest(document=document):

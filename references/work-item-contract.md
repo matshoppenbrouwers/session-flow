@@ -123,7 +123,7 @@ values and revisions; the agent owns the prose and invokes the helper.
 
 **Field ownership.** `claim`, `result` and `corrections` are written only by their own commands: `claim`, `record-result`, and the `correction` key, which appends. In a `revise` metadata edit or a `transition` change to an existing record, a value that differs from the stored one is refused as `invalid-request`, naming the command to use. `evidence` is append-only there: stored entries come first, unchanged and in order, and removing, editing, reordering or nulling one is refused. `format`, `namespace`, `seq` and `task` refuse a change as `invalid-identity`, and `revision`, `acceptance` and `scope_checks` refuse it as `invalid-request`. A value equal to the stored one is a no-op. `evidence: null` is refused as `invalid-request`, and an entry appended through `revise` or `transition` may not carry `source: "record-result"`, which only `record-result` writes. A new record from `capture`, or from a `transition` with `new: true`, is always `captured` whatever the payload says, and drops `claim`, `result`, `evidence`, `corrections`, `acceptance`, `scope_checks` and a delivery receipt.
 
-**Goal mode bounds widening.** When the `continuation` policy sets `"autonomy": "goal"` and covers the record, adding a path to `allowed_paths` needs a `correction` holding either the user's approval in their words or the policy's provenance (`authority.source` `continuation-policy` at the policy's current revision) with every added path inside the policy's envelope, and a `claim` may not reach outside both the record's `allowed_paths` and the envelope. Both refusals are `missing-authority`. See [runtime-integration.md](runtime-integration.md), Goal mode, and [goal-mode.md](goal-mode.md).
+**Goal mode bounds widening.** When the `continuation` policy sets `"autonomy": "goal"` and covers the record, adding a path to `allowed_paths` needs a `correction` holding either the user's approval in their words or the policy's provenance (`authority.source` `continuation-policy` at the policy's current revision) with every added path inside the policy's envelope, and a `claim` may not name a path outside the envelope, nor be made on a record whose own `allowed_paths` leave it. Both refusals are `missing-authority`. See [runtime-integration.md](runtime-integration.md), Goal mode, and [goal-mode.md](goal-mode.md).
 
 **A claim needs an open lifecycle and applicable acceptance.** `claim` is refused as `missing-authority` unless the record is `accepted`, `active` or `blocked`, so a `captured`, `deferred`, `cancelled` or `done` record is refused before any write. It is also refused when the record's acceptance does not name its current scope fingerprint. Accept the record, or record a same-meaning decision, first.
 
@@ -158,7 +158,7 @@ prefix of the other. Four consequences follow, each of them deliberate:
   `result` is recorded on it — whichever comes first. A move to `deferred` or `cancelled` drops the
   claim altogether.
 - Comparison is by normalized path: `./src/a`, `src/a/` and `src/a/**` are the same entry, `src/a/b.py`
-  is inside `src/a`, and `src/ab` is not. A `path:lines` entry compares as its own string, so it
+  is inside `src/a`, and `src/ab` is not. `.` is the whole tree and overlaps every path. A `path:lines` entry compares as its own string, so it
   does not overlap the plain file — narrow to line ranges only when nobody else claims the file.
 
 The read-only `claims` command lists the live claims and checks a list of paths against other
@@ -198,9 +198,13 @@ which raise the transition table's own error rather than the store's.
 | `blocked` | `active` | The blocker resolved and a current claim |
 | `blocked` | `deferred`, `cancelled` | A recorded reason; an existing claim is released |
 | `done` | `active` | A correction record naming the premature closure. Reopening keeps the same identity |
-| `deferred` | `accepted` | Re-acceptance against the current fingerprint by a decision actor. The old acceptance is not carried forward |
+| `deferred` | `accepted` | Re-acceptance against the current fingerprint by a decision actor. The old acceptance is not carried forward: a move out of `deferred` or `cancelled` by any command but `accept` drops it, so the record takes no claim until it is accepted again |
 | `deferred` | `captured`, `cancelled` | A recorded reason and a decision actor |
 | `cancelled` | `captured` | A correction record naming the premature cancellation, and a decision actor. The identity is kept |
+
+The runtime checks which moves are legal, who may make them, the claim release and the dropped
+acceptance. It does not check that a reason was recorded where a row asks for one: that stays with
+the caller.
 
 `cancelled` reopens only as `captured`, and only with that correction. An incident found after valid
 delivery becomes linked successor work under a new `SEQ`, not a reopening of the delivered one.

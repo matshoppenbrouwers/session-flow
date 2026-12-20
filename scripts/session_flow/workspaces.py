@@ -25,7 +25,7 @@ from .integration import check_integration, first_line, git_value, recorded_revi
 if TYPE_CHECKING:
     from typing import TypedDict
 
-    from session_flow._types import Assignment, Identity, JSONObject, JSONValue, Request, ResultObject
+    from session_flow._types import Assignment, Identity, JSONObject, Request, ResultObject
 
     class AssignedRecord(TypedDict):
         """A record with a valid assignment, as `assigned_records` joins it."""
@@ -60,13 +60,7 @@ UNKNOWN = "unknown"
 # Reading the work root
 
 
-def payload_of(request: Request, command: str, valid: frozenset[str]) -> JSONObject:
-    supplied: JSONValue = request.get("input")
-    payload: JSONValue = {} if supplied is None else supplied
-    if not isinstance(payload, dict):
-        raise InvalidRequestError(f"the `{command}` payload must be a JSON object")
-    records.check_payload_keys(payload, command, valid)
-    return payload
+payload_of = records.optional_payload
 
 
 def assigned_records(work_root: Path) -> list[AssignedRecord]:
@@ -194,13 +188,14 @@ def ahead_behind(repository: str, target: str, head: str) -> tuple[int, int] | N
     return int(parts[1]), int(parts[0])
 
 
-def target_branch(target: str) -> str:
-    """The local branch a target names: `origin/main` and `main` both name `main`."""
+def target_branches(target: str) -> set[str]:
+    """The local branches a target may name. `origin/main` names `main`; `release/1.0` is read both
+    as that local branch and as branch `1.0` of a remote, because the name alone does not say which."""
     if target.startswith("refs/heads/"):
-        return target[len("refs/heads/"):]
+        return {target[len("refs/heads/"):]}
     if target.startswith("refs/remotes/"):
-        return target[len("refs/remotes/"):].partition("/")[2]
-    return target.partition("/")[2] if "/" in target else target
+        return {target[len("refs/remotes/"):].partition("/")[2]}
+    return {target, target.partition("/")[2]} - {""}
 
 
 def inside(path: str, directory: str) -> bool:
@@ -403,7 +398,7 @@ def protected_gate(
     for path, description in ((project_root, "the runtime project root"), (str(work_root), "the work root")):
         if assignments.same_path(path, checkout) or inside(path, checkout):
             reasons.append(f"it holds {description}")
-    if target and worktree["branch"] and worktree["branch"] == target_branch(target):
+    if target and worktree["branch"] in target_branches(target):
         reasons.append(f"its branch {worktree['branch']} is the target's branch")
     if reasons:
         return gate("not-protected", REFUSE, "; ".join(reasons))
@@ -411,14 +406,14 @@ def protected_gate(
 
 
 def live_claim_gate(record: AssignedRecord | None, checkout: str, actor: str | None, work_root: Path,
-                    entries: list[AssignedRecord]) -> ResultObject:
+                    entries: list[AssignedRecord], project_root: str) -> ResultObject:
     own = record["record"] if record else None
     forms = sorted({store.normalized_scope(checkout), store.normalized_scope(os.path.realpath(checkout))})
     holders: list[str] = []
     for entry in claims.live_claims(work_root):
         if entry["record"] == own or (actor is not None and entry["actor"] == actor):
             continue
-        if store.shared_scopes(claims.held_scopes(entry), forms):
+        if store.shared_scopes(claims.held_scopes(entry, os.path.realpath(project_root)), forms):
             holders.append(f"{entry['record']} ({entry['actor']}) claims paths in it")
     for other in entries:
         if other["record"] == own or other["claim"] is None:
@@ -479,7 +474,8 @@ def evaluate_retirement(
         unchanged_gate(checkout, branch, revision),
         clean_gate(checkout),
         protected_gate(checkout, worktree, worktrees, target, project_root, work_root),
-        live_claim_gate(record, checkout, actor, work_root, entries if entries is not None else assigned_records(work_root)),
+        live_claim_gate(record, checkout, actor, work_root,
+                        entries if entries is not None else assigned_records(work_root), project_root),
         recorded_gate(answer, assigned),
     ]
     verdicts = {entry["verdict"] for entry in gates}
@@ -554,6 +550,12 @@ def retire(request: Request) -> ResultObject:
         checkout = os.path.normpath(checkout)
         if record is None:
             record, _ = chosen(naming(entries, checkout))
+        elif not assignments.same_path(record["assignment"]["checkout"], checkout):
+            raise InvalidRequestError(
+                f"{record['record']} is assigned to {record['assignment']['checkout']}, not to {checkout}; "
+                "its gates say nothing about another workspace, so leave `checkout` out or name the record's own",
+                field="checkout",
+            )
     elif record is not None:
         checkout = record["assignment"]["checkout"]
     else:

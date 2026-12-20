@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
 import re
 import unicodedata
 import uuid
@@ -845,11 +846,15 @@ def named_actor(payload: JSONObject) -> str | None:
     return actor if isinstance(actor, str) and actor else None
 
 
-def release_retired_claim(previous: str, metadata: JSONObject) -> JSONObject:
-    """A move to `deferred` or `cancelled` drops the claim, so a retired record is held by no one."""
+def apply_retirement(previous: str, metadata: JSONObject, reaccepted: bool = False) -> JSONObject:
+    """What parking a record costs it. A move to `deferred` or `cancelled` drops the claim, so a
+    retired record is held by no one. A move out of them drops the acceptance, unless `accept`
+    itself made the move: the decision that parked the work is not undone by the acceptance it had."""
     target = metadata.get("lifecycle", LIFECYCLE_CAPTURED)
     if target != previous and target in RETIRED_LIFECYCLES:
         metadata.pop("claim", None)
+    if target != previous and previous in RETIRED_LIFECYCLES and not reaccepted:
+        metadata.pop(ACCEPTANCE_KEY, None)
     return metadata
 
 
@@ -950,6 +955,16 @@ def require_payload(request: Request, command: str) -> JSONObject:
             f"{command} needs --input <file> holding a JSON object; no option accepts free text",
             command=command,
         )
+    return payload
+
+
+def optional_payload(request: Request, command: str, valid: frozenset[str]) -> JSONObject:
+    """The `--input` object of a command that needs none: absent reads as empty, unknown keys are refused."""
+    supplied: JSONValue = request.get("input")
+    payload: JSONValue = {} if supplied is None else supplied
+    if not isinstance(payload, dict):
+        raise InvalidRequestError(f"the `{command}` payload must be a JSON object")
+    check_payload_keys(payload, command, valid)
     return payload
 
 
@@ -1274,7 +1289,7 @@ def revise(request: Request) -> ResultObject:
     updated = apply_revision_edits(current, payload)
     policy.check_widening(request, current, updated, payload.get("correction"))
     check_record_claim(request, current, updated)
-    release_retired_claim(lifecycle_of(current), updated["metadata"])
+    apply_retirement(lifecycle_of(current), updated["metadata"])
     check = settle_scope(current, updated, scope_decision(payload))
     check_completed_record(request, current, updated)
     updated["metadata"]["revision"] = advance_revision(current, updated)
@@ -1296,12 +1311,31 @@ def revise(request: Request) -> ResultObject:
 
 ACCEPT_KEYS = REVISION_KEYS | frozenset({"authority", "scope", "decided_at", "lifecycle"})
 ALLOWED_PATHS_FIELD = "allowed_paths"
+GLOB_SUFFIX = "/**"
 TAKEOVER_FIELD = "takeover_claim"
 OPERATION_KEYS = frozenset({"operation", "coordinator", "actor", "provenance", "takeover"})
 TRANSITION_KEYS = OPERATION_KEYS | frozenset({"changes", "correction"})
 ASSIGNMENT_KEYS = OPERATION_KEYS | frozenset({"seq", "task", "expect_revision"})
 CLAIM_KEYS = ASSIGNMENT_KEYS | frozenset({ALLOWED_PATHS_FIELD, "claimed_at", TAKEOVER_FIELD})
 RESULT_KEYS = ASSIGNMENT_KEYS | frozenset({"result"})
+
+
+def normalized_scope(value: object) -> str:
+    """One `allowed_paths` entry as a comparable path, so `./src/a`, `src/a/` and `src/a/**` agree."""
+    text = str(value).strip()
+    if text.endswith(GLOB_SUFFIX):
+        text = text[: -len(GLOB_SUFFIX)]
+    return posixpath.normpath(text.replace("\\", "/") or ".")
+
+
+def scope_inside(path: str, container: str) -> bool:
+    """`path` is `container` or lies under it; `.` contains every path."""
+    return container == "." or path == container or path.startswith(container + "/")
+
+
+def scopes_overlap(one: str, other: str) -> bool:
+    """One path covers the other when they are equal or one is a directory prefix of it."""
+    return scope_inside(one, other) or scope_inside(other, one)
 
 
 def accept(request: Request) -> ResultObject:
@@ -1330,7 +1364,7 @@ def accept(request: Request) -> ResultObject:
     )
     updated = as_record(metadata, current["scope"], current["body"])
     check_record_claim(request, current, updated)
-    release_retired_claim(lifecycle_of(current), metadata)
+    apply_retirement(lifecycle_of(current), metadata, reaccepted=True)
     check_completed_record(request, current, updated)
     metadata["revision"] = advance_revision(current, updated)
     text = render_record(metadata, current["scope"], current["body"])

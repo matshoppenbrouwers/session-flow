@@ -33,9 +33,6 @@ JSONValue = Union[None, bool, int, float, str, Sequence["JSONValue"], Mapping[st
 # A mutable JSON object: a record's metadata, a payload, a configuration file.
 JSONObject = Dict[str, JSONValue]
 
-# A mutable JSON array.
-JSONList = List[JSONValue]
-
 # What a command returns under `result`, and the other reports the runtime builds only to
 # serialize them. The values are `Any` on purpose: this is the output side of the protocol, the
 # TypedDicts below are accepted in it, and tests read results back by key. Runtime code that

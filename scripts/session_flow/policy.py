@@ -14,7 +14,6 @@ their source.
 
 from __future__ import annotations
 
-import posixpath
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -53,7 +52,7 @@ AUTONOMY_KEY = "autonomy"
 AUTONOMY_GUIDED = "guided"
 AUTONOMY_GOAL = "goal"
 AUTONOMY_VALUES = (AUTONOMY_GUIDED, AUTONOMY_GOAL)
-POLICY_AUTHORITY_SOURCE = "continuation-policy"
+POLICY_AUTHORITY_SOURCE = records.POLICY_AUTHORITY_SOURCE
 SCOPE_ALL_ACCEPTED = "accepted"
 GOAL_ACTIONS = ("implement", "test", "refine", "verify", "commit")
 USER_ACTIONS = ("accept", "push", "merge", "deploy", "publish", "tag", "release", "announce", "rollback")
@@ -73,31 +72,20 @@ GOAL_KEYS = frozenset(
     {AUTONOMY_KEY, "authority", "scope", "capacity", "envelope", "stop_conditions", "hard_stops"}
 )
 PROTECTED_PATHS = (".git", ".github", ".claude", ".codex", ".session-flow.json", "CLAUDE.md", "AGENTS.md")
-GLOB_SUFFIX = "/**"
 GLOB_CHARACTERS = re.compile(r"[*?\[]")
 DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 CAPACITY_STOP = "capacity-exhausted"
+SCOPE_STOP = "scope-change"
 ENVELOPE_STOP = "outside-envelope"
-ALLOWED_PATHS_FIELD = "allowed_paths"
+ALLOWED_PATHS_FIELD = records.ALLOWED_PATHS_FIELD
 CLAIM_FIELD = "claim"
 CLAIM_POLICY_FIELD = "policy"
 FIX = "edit the `continuation` policy in .session-flow.json"
 
 
-def normalized_path(value: str) -> str:
-    """One path as a comparable entry, normalized the way `claim` compares `allowed_paths`."""
-    text = str(value).strip()
-    text = text.removesuffix(GLOB_SUFFIX)
-    return posixpath.normpath(text.replace("\\", "/") or ".")
-
-
-def inside(path: str, container: str) -> bool:
-    """`path` is `container` or lies under it. A path that contains `container` is not inside it."""
-    return container == "." or path == container or path.startswith(container + "/")
-
-
-def overlaps(one: str, other: str) -> bool:
-    return inside(one, other) or inside(other, one)
+normalized_path = records.normalized_scope
+inside = records.scope_inside
+overlaps = records.scopes_overlap
 
 
 def refuse(field: str, message: str, **detail: object) -> InvalidPolicyError:
@@ -414,25 +402,31 @@ def check_claim(request: Request, goal: GoalPolicy | None, current: Record, targ
     """Judge a claim against a goal policy, and return the stamp the claim records, or None.
 
     Records the policy does not cover keep guided behaviour, so another session working other items
-    on the same work root is not bound by this run's envelope or capacity.
+    on the same work root is not bound by this run's envelope or capacity. A scope of every accepted
+    item leaves no such records: an item whose acceptance does not apply is refused, not passed over.
     """
-    if goal is None or not covers(request, goal, target["seq"]):
+    if goal is None:
         return None
-    planned = stored_paths(current)
+    name = records.record_name(target)
+    if not covers(request, goal, target["seq"]):
+        if goal["scope"]["seq"] != SCOPE_ALL_ACCEPTED:
+            return None
+        raise MissingAuthorityError(
+            f"{name} cannot be claimed under the continuation policy: its scope is every accepted item, "
+            f"and {target['seq']} carries no acceptance that names its current scope. This is the "
+            f"`{SCOPE_STOP}` hard stop: report the item for the user to accept or decline",
+            stop=SCOPE_STOP,
+            seq=target["seq"],
+        )
     requested = payload.get(ALLOWED_PATHS_FIELD, [])
-    requested = requested if isinstance(requested, list) else []
-    outside = [
-        str(entry)
-        for entry in requested
-        if not any(inside(normalized_path(str(entry)), held) for held in planned)
-        and not inside_envelope(goal, str(entry))
-    ]
+    stored = current["metadata"].get(ALLOWED_PATHS_FIELD)
+    paths = [str(entry) for entries in (requested, stored) if isinstance(entries, list) for entry in entries]
+    outside = [path for path in dict.fromkeys(paths) if not inside_envelope(goal, path)]
     if outside:
         raise MissingAuthorityError(
-            f"{records.record_name(target)} cannot be claimed over {', '.join(outside)}: those paths lie "
-            "outside both the record's `allowed_paths` and the continuation policy's envelope. This is "
-            f"the `{ENVELOPE_STOP}` hard stop: ask the user, and widen the record with their approval "
-            "quoted in a `revise` correction before claiming",
+            f"{name} cannot be claimed under the continuation policy: {', '.join(outside)} in the claim or "
+            f"in the record's `allowed_paths` lies outside the policy's envelope. This is the `{ENVELOPE_STOP}` "
+            "hard stop: report the paths. Only the user extends the envelope, by editing the policy",
             stop=ENVELOPE_STOP,
             paths=outside,
         )
@@ -477,7 +471,7 @@ def check_policy_widening(request: Request, goal: GoalPolicy | None, name: str, 
     if outside:
         raise MissingAuthorityError(
             f"widening {name} to {', '.join(outside)} leaves the continuation policy's envelope. This is "
-            f"the `{ENVELOPE_STOP}` hard stop: ask the user, and quote their approval in `correction`",
+            f"the `{ENVELOPE_STOP}` hard stop: report the paths. Only the user extends the envelope, by editing the policy",
             stop=ENVELOPE_STOP,
             paths=outside,
         )
