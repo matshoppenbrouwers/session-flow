@@ -37,7 +37,7 @@ from . import InvalidRequestError, records, store
 from . import assignment as assignments
 
 if TYPE_CHECKING:
-    from session_flow._types import JSONObject, JSONValue, Record, Request, ResultObject
+    from session_flow._types import JSONObject, Record, Request, ResultObject
 
 GIT_TIMEOUT = 120
 PATCH_ID_WALK_CAP = 500
@@ -340,11 +340,7 @@ def recorded_revision(metadata: JSONObject) -> str | None:
 
 def integrated(request: Request) -> ResultObject:
     """The `integrated` command: explicit values from `--input`, or a task's assignment and result."""
-    supplied: JSONValue = request.get("input")
-    payload: JSONValue = {} if supplied is None else supplied
-    if not isinstance(payload, dict):
-        raise InvalidRequestError("the `integrated` payload must be a JSON object")
-    records.check_payload_keys(payload, "integrated", INTEGRATED_KEYS)
+    payload = records.optional_payload(request, "integrated", INTEGRATED_KEYS)
     values: JSONObject = {key: payload.get(key) for key in INTEGRATED_KEYS}
     sources = {key: "payload" for key in INTEGRATED_KEYS if values[key] is not None}
     if request.get("seq"):

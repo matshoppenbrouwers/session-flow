@@ -287,10 +287,12 @@ runtime itself does.
   escapes the project root, names the whole project or a wildcard pattern, or covers `.git`,
   `.github`, `.claude`, `.codex`, `.session-flow.json`, `CLAUDE.md`, `AGENTS.md`, the work root or
   the sequence view are refused as `invalid-policy`. `doctor` reports the refusal instead.
-- For a record the policy covers, `claim` is refused as `missing-authority` when one of its paths
-  lies outside both the record's `allowed_paths` and the envelope (`detail.stop`
+- For a record the policy covers, `claim` is refused as `missing-authority` when one of its
+  paths, or one of the record's own `allowed_paths`, lies outside the envelope (`detail.stop`
   `outside-envelope`), or when the tasks or items claimed under the policy's current
-  `authority.revision` have reached its capacity (`detail.stop` `capacity-exhausted`). A re-claim of
+  `authority.revision` have reached its capacity (`detail.stop` `capacity-exhausted`). Under
+  `scope.seq` `"accepted"`, a `claim` on an item whose acceptance does not name its current scope,
+  or on one of its tasks, is refused with `detail.stop` `scope-change`. A re-claim of
   a counted identity spends nothing, and a new revision starts a new count. An accepted claim records
   the policy as `claim.policy`: `autonomy`, `source` and `revision`.
 - For a record the policy covers, a `revise` or `transition` that adds a path to `allowed_paths`
@@ -303,9 +305,10 @@ runtime itself does.
 - `continuation-policy` is never the authority of an `accept`, a same-meaning decision or a
   `takeover_claim`: each is refused as `missing-authority`.
 
-Records the policy does not cover keep guided behaviour, so a second session on the work root is
-not bound by the run's envelope or capacity; the coordinator checks scope with `policy --seq`. Turns
-are not observable here. A quoted approval is stored as sent: the runtime cannot tell who wrote it.
+Under a scope that names its items, records of other items keep guided behaviour, so a second
+session on the work root is not bound by the run's envelope or capacity; the coordinator checks
+scope with `policy --seq`. A claim is checked before the work root is locked, so two simultaneous
+claims can both pass a capacity with room for one. Turns are not observable here. A quoted approval is stored as sent: the runtime cannot tell who wrote it.
 
 ### Field ownership
 
@@ -403,8 +406,8 @@ receipt. Instead of editing, it offers the command to run next, such as
 task is done, with a button that copies it. The page never writes a record.
 
 The board is built from the same loaded records as the sequence view. The same records give the
-same bytes: the page carries no time of rendering and no absolute path, and its links are relative
-to the board's own directory. It makes no network request: its stylesheet, script and data are
+same bytes: the page carries no time of rendering, and its links are relative to the board's own
+directory. It shows what the records hold, including the absolute paths of an `assignment`. It makes no network request: its stylesheet, script and data are
 inline, and a Content-Security-Policy allows exactly that stylesheet and script by hash:
 
 ```

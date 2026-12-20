@@ -85,6 +85,12 @@ class ClaimsCommandTest(ClaimsCase):
         self.assertEqual(["SEQ-001/B1"], [entry["record"] for entry in result["conflicts"]])
         self.assertIn("/abs/integration/shared.txt", result["checked"])
 
+    def test_a_project_nested_in_the_checked_repository_still_meets_its_claims(self):
+        nested = f"{self.project.name}/src/a/file.py"
+        document = {"actor": "agent:x", "paths": [nested, "elsewhere/src/a/file.py"], "root": str(self.project.parent)}
+        result = self.ask(document)
+        self.assertEqual([(nested, "SEQ-001/A1")], [(entry["path"], entry["record"]) for entry in result["conflicts"]])
+
     def test_bad_payloads_are_refused(self):
         for document in ({"paths": "src"}, {"paths": [""]}, {"root": "relative", "paths": ["a"]},
                          {"actor": ""}, {"apply": True}):

@@ -11,7 +11,8 @@ element or open a comment, the script renders every value as text, and every lin
 from a fixed file name inside the item's directory, so no record value ever reaches an `href`.
 
 The page is deterministic: the same records give the same bytes. It carries no time of
-rendering and no absolute path, since links are relative to the board's own directory.
+rendering, and its links are relative to the board's own directory. It does show what the records
+hold, which includes the absolute checkout and root paths of an `assignment` and a claim's host.
 """
 
 from __future__ import annotations
@@ -108,7 +109,7 @@ def claim_view(value: JSONValue) -> ResultObject | None:
     from session_flow import store
     if not isinstance(value, dict):
         return None
-    claim = mapping(value)
+    claim = value
     return {
         "actor": text(claim.get("actor")),
         "coordinator": text(claim.get("coordinator")),
@@ -121,7 +122,7 @@ def claim_view(value: JSONValue) -> ResultObject | None:
 def result_view(value: JSONValue) -> ResultObject | None:
     if not isinstance(value, dict):
         return None
-    result = mapping(value)
+    result = value
     return {
         "outcome": text(result.get("outcome")),
         "summary": text(result.get("summary")),

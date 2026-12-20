@@ -91,6 +91,9 @@ exec python3 /abs/path/to/scripts/session_flow/pre_commit_claims.py \
 - It blocks only on a confirmed overlap. When the runtime cannot answer, it warns and the commit
   goes ahead.
 
+A claim's relative paths are read against the runtime project root, so the hook also works in a
+repository that holds the project in a subdirectory.
+
 Limits: it only covers commits from a checkout with the hook installed, so edits from an editor
 outside it stay unfenced until someone commits them there. `actor` is self-declared. Shared files
 that sit outside every `allowed_paths` are never fenced, so a clash on such a file is not caught.
@@ -149,7 +152,10 @@ reports the `branch`, `head`, `dirty` state (untracked files count, ignored ones
 
 `retire` is a dry run that reports, for one source workspace, a verdict per gate. Name the task
 with `--seq`/`--task`, or send `checkout` in the payload; `target` overrides the assignment's
-target, and `actor` names who would retire it, whose own claims do not count.
+target, and `actor` names who would retire it, whose own claims do not count. A task named together
+with a `checkout` other than its assigned one is refused as `invalid-request`, because the task's
+gates say nothing about another workspace. A target such as `release/1.0` protects both the local
+branch of that name and branch `1.0`, since the name alone does not say whether `release` is a remote.
 
 | Gate | Passes when |
 |------|-------------|

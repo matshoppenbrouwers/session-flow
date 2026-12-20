@@ -37,6 +37,9 @@ HARD_STOPS = (
 )
 
 
+WIDE_ENVELOPE = ["scripts/session_flow/**", "tests/**"]  # also holds A3's own `tests/test_views.py`
+
+
 def goal_policy(**changes: Any) -> dict:
     policy: dict = {
         "autonomy": "goal",
@@ -302,6 +305,29 @@ class EnvelopeTest(GoalCase):
         self.assertEqual("outside-envelope", answer["error"]["detail"]["stop"])
         self.assertEqual("accepted", self.metadata("A1")["lifecycle"])
 
+    def test_a_claim_over_the_records_own_paths_outside_the_envelope_is_refused(self) -> None:
+        for paths in (None, []):  # A3's stored `tests/test_views.py`, sent in the claim or left out of it
+            with self.subTest(paths=paths):
+                answer = self.claim("A3", paths)
+                self.assert_refused(answer, "missing-authority")
+                self.assertEqual("outside-envelope", answer["error"]["detail"]["stop"])
+                self.assertEqual(["tests/test_views.py"], answer["error"]["detail"]["paths"])
+        self.assertEqual("accepted", self.metadata("A3")["lifecycle"])
+
+    def test_a_quoted_approval_widens_the_record_but_only_the_envelope_admits_the_claim(self) -> None:
+        paths = self.metadata("A1")["allowed_paths"] + ["docs/outside.md"]
+        self.assertTrue(self.widen("A1", paths, 'user: "yes, A1 may edit docs/outside.md"')["ok"])
+        self.assert_refused(self.claim("A1"), "missing-authority")
+        self.set_policy(goal_policy(envelope=["scripts/session_flow/**", "docs/outside.md"]))
+        self.assertTrue(self.claim("A1")["ok"])
+
+    def test_a_claim_over_a_protected_path_is_refused(self) -> None:
+        for path in (".github/workflows/ci.yml", ".session-flow.json", "/etc", "scripts/session_flow/../../.git/config"):
+            with self.subTest(path=path):
+                answer = self.claim("A1", ["scripts/session_flow/views.py", path])
+                self.assert_refused(answer, "missing-authority")
+                self.assertEqual([path], answer["error"]["detail"]["paths"])
+
     def test_a_claim_inside_the_envelope_is_stamped_with_the_policy(self) -> None:
         answer = self.claim("A1", ["scripts/session_flow/views.py", "tests/goal/a1.py"])
         self.assertTrue(answer["ok"], answer)
@@ -311,11 +337,43 @@ class EnvelopeTest(GoalCase):
         )
 
 
+class EveryAcceptedItemTest(GoalCase):
+    """A scope of every accepted item covers an item only while its acceptance names its scope."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.set_policy(goal_policy(scope={"seq": "accepted", "actions": ["implement"]}))
+
+    def covered(self) -> bool:
+        return self.call("policy", "--seq", SEQ)["result"]["covers"]["covered"]
+
+    def test_an_accepted_item_is_covered_and_its_claim_is_stamped(self) -> None:
+        self.assertTrue(self.covered())
+        self.assertTrue(self.claim("A1")["ok"])
+        self.assertEqual("goal", self.metadata("A1")["claim"]["policy"]["autonomy"])
+        self.assert_refused(self.claim("A2", ["docs/outside.md"]), "missing-authority")
+
+    def test_a_task_of_an_item_whose_acceptance_went_stale_is_refused(self) -> None:
+        item = self.metadata()
+        revised = self.call(
+            "revise", "--seq", SEQ, payload={"expect_revision": item["revision"], "scope": "A different scope."}
+        )
+        self.assertTrue(revised["ok"], revised)
+        self.assertFalse(self.covered())
+        for paths in (None, [".github/workflows/x.yml"]):
+            with self.subTest(paths=paths):
+                answer = self.claim("A1", paths)
+                self.assert_refused(answer, "missing-authority")
+                self.assertEqual("scope-change", answer["error"]["detail"]["stop"])
+        self.assertEqual("accepted", self.metadata("A1")["lifecycle"])
+        self.assertEqual({"items": 0, "tasks": 0}, self.call("policy")["result"]["goal"]["spent"])
+
+
 class CapacityTest(GoalCase):
     """Tasks and items claimed under the policy revision are counted from the records."""
 
     def test_the_task_beyond_the_capacity_is_refused(self) -> None:
-        self.set_policy(goal_policy(capacity={"tasks": 2, "turns": 30}))
+        self.set_policy(goal_policy(capacity={"tasks": 2, "turns": 30}, envelope=WIDE_ENVELOPE))
         self.assertTrue(self.claim("A1")["ok"])
         self.assertTrue(self.claim("A2")["ok"])
         answer = self.claim("A3")

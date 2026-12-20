@@ -19,9 +19,14 @@
   unknown mode, a missing scope, capacity or envelope, a token budget (the runtime cannot observe
   tokens), a delivery action such as `push` or `accept`, or an envelope that escapes the project,
   names the whole project, or covers `.git`, `.github`, `.claude`, `.codex`,
-  `.session-flow.json`, `CLAUDE.md`, `AGENTS.md`, the work root or the sequence view. For records
-  the policy covers, `claim`, `revise` and `transition` refuse a path outside the envelope and a
-  claim past the capacity as `missing-authority`.
+  `.session-flow.json`, `CLAUDE.md`, `AGENTS.md`, the work root or the sequence view.
+- For records the policy covers, a `claim` is refused as `missing-authority` when a path it names,
+  or a path in the record's own `allowed_paths`, lies outside the envelope, and when the capacity
+  is spent. A `revise` or `transition` that cites the policy to widen `allowed_paths` is refused
+  outside the envelope. A widening that quotes your approval is still recorded, but it does not
+  admit the claim: only the envelope does, and only you edit it. Under a scope of every accepted
+  item, a claim on an item whose acceptance no longer names its scope, or on one of its tasks, is
+  refused as the `scope-change` stop.
 - Acceptance, every push, deployment, release actions and live data writes stay with you. The run
   ends at a named hard stop with the smallest next action, and the policy is never accepted as
   the authority for an acceptance, a same-meaning decision or a claim takeover. A goal run also
@@ -33,10 +38,12 @@
   (`/session-delegation`, `/session-next`, `/session-verify`, `/session-post-implementation`)
   carry one identical line that points to it.
 
-Three limits are stated in the reference. Records the policy does not cover keep guided
-behaviour, so a second session on the same work root is not bound by the run. The runtime cannot
-count turns. And an actor is self-declared, so the rules about parked work and about quoting only
-approvals you gave are instructions to the coordinator, not runtime checks.
+Four limits are stated in the reference. Under a scope that names its items, records of other
+items keep guided behaviour, so a second session on the same work root is not bound by the run.
+The runtime cannot count turns. An actor is self-declared, so the rule about quoting only
+approvals you gave is an instruction to the coordinator, not a runtime check. And a claim is
+checked before the work root is locked, so two claims sent at the same moment can both pass a
+capacity that had room for one.
 
 ### Backlog board
 
@@ -65,7 +72,8 @@ approvals you gave are instructions to the coordinator, not runtime checks.
   `assignment_history`. Records with only the old note stay valid, and `doctor` lists them as
   unstructured, beside any assignment it would refuse.
 - The new read-only `integrated` command checks whether a task's tested commit landed in the
-  target branch, including after a squash or rebase, where ancestry gives the wrong answer. It
+  target branch, including after a squash, a cherry-pick or a rebase, where ancestry gives the
+  wrong answer. It
   tries same-commit, ancestor, no-added-changes, trees-match, merge-adds-nothing and
   squash-patch-id in turn, and names the check that matched, the target SHA it observed and any
   check it skipped. It takes explicit values or a task identity, and never fetches or modifies
@@ -78,7 +86,9 @@ approvals you gave are instructions to the coordinator, not runtime checks.
   verdict each for integrated, unchanged, clean, not protected, no live claim and recorded
   mapping, and the exact commands an authorised holder would run. Branch deletion is reported as
   a compare-and-swap `git update-ref -d`, so a branch that moved after the check is kept. The
-  runtime never removes anything, and a payload that asks it to is refused. Before, no procedure
+  runtime never removes anything, and a payload that asks it to is refused. A task named together
+  with another workspace's `checkout` is refused too, and a target branch with a slash in its
+  name, such as `release/1.0`, is protected like any other. Before, no procedure
   checked these conditions, and a plain `git worktree remove` with `git branch -D` could delete
   work added after the handoff.
 - The new read-only `claims` command lists the live claims and checks a list of paths against
@@ -86,25 +96,37 @@ approvals you gave are instructions to the coordinator, not runtime checks.
   `scripts/session_flow/pre_commit_claims.py`, uses it to warn about a commit that touches another
   actor's claimed paths, or to block it if you opt in. It is never installed automatically, reads
   the committing actor from `SESSION_FLOW_ACTOR`, and covers only commits from a checkout that
-  has the hook. Before, nothing noticed a session writing a file another actor held.
+  has the hook. It also works where the project is a subdirectory of the Git repository. Before,
+  nothing noticed a session writing a file another actor held.
 
 On Git older than 2.38 `integrated` skips the merge-tree check and can answer `not-integrated`
-for a merge that only that check would recognise; the skipped check is listed. Past a 500-commit
-walk the squash check answers unknown, not false. The record format stays at 1: a 3.4.0 runtime
-reads a record that carries an `assignment` but does not validate the field, so update every
-installation before relying on it.
+for a merge that only that check would recognise; the skipped check is listed. A rebased branch of
+several commits followed by a conflicting edit on the target also answers `not-integrated`. A
+failed result's revision is still checked by `integrated` and `workspaces`; `retire` ignores it.
+Past a 500-commit walk the squash check answers unknown, not false. The record format stays at 1:
+a 3.4.0 runtime reads a record that carries an `assignment` but does not validate the field, so
+update every installation before relying on it.
 
 ### Fixes
 
 - Cancelling or deferring a captured work item no longer needs a claim. Before, `transition`
   refused it with `missing-authority`, and the only route was to accept, claim and then cancel,
   which recorded an acceptance for a scope that had just been rejected. A payload that names its
-  `actor` now moves a captured item to `deferred` or `cancelled` directly, and the same applies
-  to moves out of `deferred` and `cancelled`.
+  `actor` now moves a captured item to `deferred` or `cancelled` directly.
 - A move to `deferred` or `cancelled` releases the record's claim, so `show` no longer reports a
-  holder on retired work and its paths are no longer fenced. A new test reads the transition
-  table from the work-item contract and checks every pair against the runtime, so the two cannot
-  drift apart again.
+  holder on retired work and its paths are no longer fenced. With no claim left to hold it, a
+  parked record now moves on for any payload that names its `actor`, where 3.4.0 asked for the
+  claim holder.
+- Parked work does not come back on the acceptance it had. A move out of `deferred` or
+  `cancelled` by `transition` or `revise` drops the stored acceptance, so the record takes no
+  claim until `accept` binds its scope again; `accept` moves a deferred record to `accepted`
+  directly. Before, the old acceptance stayed in force, which the contract ruled out.
+- A new test reads the transition table from the work-item contract and checks every pair
+  against the runtime: which moves are legal, who may make them, and where a claim is released.
+  The runtime does not check that a reason was recorded where the table asks for one, and the
+  contract now says so.
+- A claim over `.` covers the whole tree and overlaps every other claim. Before, it overlapped
+  nothing, so it fenced no path.
 - `capture`, `revise` and `transition` treat `scope` and `body` by one rule: a missing or null
   value means not sent, text is used, and anything else is refused as `invalid-request` naming
   the field. Before, `capture` and `transition` answered `internal` for a `body` or `scope` that

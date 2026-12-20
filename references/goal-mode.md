@@ -60,20 +60,28 @@ For records the policy covers:
   of an identity already counted spends nothing. Each claim made under the policy records the policy
   as `claim.policy`, which is what the count reads. A record moved to `deferred` or `cancelled` drops
   its claim, so it stops counting; that is a decision about scope, not a way to renew capacity.
-- **The envelope.** A `claim` whose paths lie outside both the record's `allowed_paths` and the
-  envelope is refused as `missing-authority` with `detail.stop` `outside-envelope`. A `revise` or
-  `transition` that widens `allowed_paths` needs authority in its `correction`: either the policy's
-  provenance, with every added path inside the envelope, or the user's approval quoted in their
-  words, as in guided mode. A widening with neither, or one citing the policy outside the envelope,
-  is refused the same way.
+- **The envelope.** A `claim` is refused as `missing-authority` with `detail.stop`
+  `outside-envelope` when a path it names, or a path in the record's own `allowed_paths`, lies
+  outside the envelope. The envelope cannot cover a protected path, so such a path is always
+  outside. A `revise` or `transition` that widens `allowed_paths` needs authority in its
+  `correction`: either the policy's provenance, with every added path inside the envelope, or the
+  user's approval quoted in their words, as in guided mode. A widening with neither, or one citing
+  the policy outside the envelope, is refused the same way. A quoted approval records the wider
+  path on the record; it does not admit the claim. Only the envelope does, and only the user edits
+  it.
+- **A scope of every accepted item.** With `scope.seq` set to `"accepted"`, a `claim` on an item
+  whose acceptance does not name its current scope, or on one of its tasks, is refused as
+  `missing-authority` with `detail.stop` `scope-change`.
 - **Decisions.** `continuation-policy` is never accepted as the authority of an acceptance, a
   same-meaning decision or a claim takeover.
 
-Records the policy does not cover keep guided behaviour, so another session on the same work root is
-not bound by this run's capacity or envelope. Scope is therefore checked by the coordinator with
-`policy --seq`, not refused by `claim`. Turns are not observable by the runtime; they bound the run
-through the `/goal` condition. The runtime cannot tell a quoted approval the user gave from one
-they did not, so never write an approval the user did not give.
+Under a scope that names its items, records of other items keep guided behaviour, so another
+session on the same work root is not bound by this run's capacity or envelope. Scope is therefore
+checked by the coordinator with `policy --seq`, not refused by `claim`. Turns are not observable by
+the runtime; they bound the run through the `/goal` condition. The runtime cannot tell a quoted
+approval the user gave from one they did not, so never write an approval the user did not give.
+A claim is checked before the work root is locked, so two claims sent at the same moment can both
+pass a capacity that had room for one: dispatch the claims of a wave one after another.
 
 ## What goal mode allows
 
@@ -117,7 +125,7 @@ status, and end the run with the stop's name and the smallest next action the us
 | Hard stop | When it holds | Smallest next action to report |
 |-----------|---------------|-------------------------------|
 | `scope-change` | An item's acceptance no longer names its fingerprint, the work needs a change to accepted scope, a captured item would need acceptance, a `deferred` or `cancelled` item would have to be brought back, accepted work would have to be deferred or cancelled, or a same-meaning decision is needed | The two fingerprints or the proposed change, for the user to accept or decline |
-| `outside-envelope` | A write or a widening outside the envelope, or the runtime refused one | The path, the task, and why it is needed, for the user to approve in their words |
+| `outside-envelope` | A write, a widening or a claim outside the envelope, or the runtime refused one | The path, the task, and why it is needed, for the user to add to the policy's envelope |
 | `push-default-branch` | Any push to the default branch | The commit range to push, for the user to authorize |
 | `deploy` | Any deployment or release to an environment | The revision and target |
 | `live-data-write` | A write to data the user cannot recreate: production databases, live services, user files outside the repository | The operation and its target |

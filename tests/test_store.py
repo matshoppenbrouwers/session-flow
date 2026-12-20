@@ -1594,6 +1594,12 @@ class WriteScopeTest(StoreCase):
         self.hold_scope(["src/a"])
         self.assert_fails_without_writing("claim", self.claim_paths(["src/a/b.py"]), "invalid-request")
 
+    def test_a_claim_over_the_whole_tree_overlaps_every_path(self):
+        for whole in (".", "./", "./**"):
+            with self.subTest(whole=whole):
+                self.hold_scope([whole])
+                self.assert_fails_without_writing("claim", payload("claim.json"), "invalid-request")
+
     def test_a_claim_declaring_no_scope_overlaps_nothing(self):
         """An empty list is an undeclared scope, not a claim over the whole tree."""
         self.hold_scope([])

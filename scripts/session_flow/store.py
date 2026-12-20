@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-import posixpath
 import re
 import shlex
 import socket
@@ -127,7 +126,6 @@ ALLOWED_PATHS_FIELD = records.ALLOWED_PATHS_FIELD
 TAKEOVER_FIELD = records.TAKEOVER_FIELD
 TAKEOVER_RECORD_FIELD = "takeover"
 MAX_PREREQUISITE_DEPTH = 64
-GLOB_SUFFIX = "/**"
 RESULT_OUTCOMES = ("passed", "failed", "blocked", "unknown")
 APPLIED = "applied"
 PREPARED = "prepared"
@@ -786,7 +784,7 @@ def updated_record(
     current: Record, change: JSONObject, patch: JSONValue, authority: ChangeAuthority
 ) -> RecordContent:
     metadata = patch_metadata(current["metadata"], patch)
-    records.release_retired_claim(records.lifecycle_of(current), metadata)
+    records.apply_retirement(records.lifecycle_of(current), metadata)
     updated: RecordContent = {
         "metadata": record_correction(metadata, authority["correction"]),
         "scope": records.text_field(change, "scope", current["scope"]),
@@ -909,8 +907,7 @@ def plan_existing_record(
     work_root: Path, namespace: Namespace, change: JSONObject, authority: ChangeAuthority
 ) -> PlannedChange:
     seq = records.parse_item_id(change.get("seq"))
-    # `record_path` hands any non-None task to `parse_task_id`, which raises unless it is a string.
-    task = cast("str | None", change.get("task"))
+    task = task_of(change)
     path = record_path(work_root, seq, task)
     current = records.read_record(path)
     records.check_namespace(current["identity"], namespace["namespace"])
@@ -961,8 +958,7 @@ def plan_new_record(
 ) -> PlannedChange:
     scope = new_record_scope(change)
     body = records.text_field(change, "body", "")
-    # `record_path` hands any non-None task to `parse_task_id`, which raises unless it is a string.
-    task = cast("str | None", change.get("task"))
+    task = task_of(change)
     path = record_path(work_root, seq, task)
     metadata = records.new_record_metadata(patch_metadata({}, change.get("metadata")))
     metadata.update(
@@ -1421,13 +1417,18 @@ def check_transition_widening(request: Request, payload: JSONObject) -> None:
         metadata = change.get("metadata")
         if not isinstance(metadata, dict) or ALLOWED_PATHS_FIELD not in metadata:
             continue
-        # `record_path` hands any non-None task to `parse_task_id`, which raises unless it is a string.
-        task = cast("str | None", change.get("task"))
+        task = task_of(change)
         path = record_path(work_root, records.parse_item_id(change.get("seq")), task)
         current = records.read_record(path)
         widened: JSONObject = {**current["metadata"], ALLOWED_PATHS_FIELD: metadata[ALLOWED_PATHS_FIELD]}
         updated: Record = {**current, "metadata": widened}
         policy.check_widening(request, current, updated, payload.get("correction"))
+
+
+def task_of(change: JSONObject) -> str | None:
+    """A change's task identity, validated, or None when it addresses the item itself."""
+    task = change.get("task")
+    return None if task is None else records.parse_task_id(task)
 
 
 def record_target(request: Request, payload: JSONObject) -> RecordTarget:
@@ -1561,17 +1562,8 @@ def check_prerequisites(work_root: Path, holder: str, record: Record) -> None:
         )
 
 
-def normalized_scope(value: object) -> str:
-    """One `allowed_paths` entry as a comparable path, so `./src/a`, `src/a/` and `src/a/**` agree."""
-    text = str(value).strip()
-    if text.endswith(GLOB_SUFFIX):
-        text = text[: -len(GLOB_SUFFIX)]
-    return posixpath.normpath(text.replace("\\", "/") or ".")
-
-
-def scopes_overlap(one: str, other: str) -> bool:
-    """One path covers the other when they are equal or one is a directory prefix of it."""
-    return one == other or one.startswith(other + "/") or other.startswith(one + "/")
+normalized_scope = records.normalized_scope
+scopes_overlap = records.scopes_overlap
 
 
 def claim_scopes(claim: JSONObject) -> list[str]:
@@ -1710,7 +1702,7 @@ def claim_change(
     payload: JSONObject,
     target: RecordTarget,
     coordinator: str,
-    request: Request | None = None,
+    request: Request,
 ) -> JSONObject:
     """Plan one bounded assignment, refusing it while another claim or a prerequisite stands.
 
@@ -1719,6 +1711,7 @@ def claim_change(
     concurrent claims, not that the claiming agent writes only where it said it would:
     a claim whose paths are accepted here is not a guarantee of containment.
     """
+    goal = policy.goal_policy(request)  # a malformed policy is refused before the claim is judged
     actor = claimed_actor(payload)
     held = current["metadata"].get(CLAIM_FIELD)
     takeover = takeover_authority(payload)
@@ -1732,12 +1725,8 @@ def claim_change(
     require_claimable_lifecycle(current, target)
     check_prerequisites(work_root, target_name(target), current)
     check_write_scope(work_root, record_path(work_root, target["seq"], target["task"]), payload, actor)
-    stamp = None
-    if request is not None:
-        # `check_claim` reads only the `seq` of its target and its name.
-        stamp = policy.check_claim(
-            request, policy.goal_policy(request), current, cast("Identity", target), payload
-        )
+    # `check_claim` reads only the `seq` of its target and its name.
+    stamp = policy.check_claim(request, goal, current, cast("Identity", target), payload)
     claim: JSONObject = {
         "actor": actor,
         "coordinator": coordinator,
@@ -1783,7 +1772,6 @@ def claim(request: Request) -> ResultObject:
         return replayed
     target = record_target(request, payload)
     current = records.read_record(record_path(work_root, target["seq"], target["task"]))
-    policy.goal_policy(request)
     change = claim_change(work_root, current, payload, target, coordinator_name(payload), request)
     return apply_operation(request, payload, "claim", [change])
 
