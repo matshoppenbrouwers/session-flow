@@ -108,6 +108,12 @@ git diff --cached --name-only
    When a path's side is not obvious from this session's own work, ask with **AskUserQuestion**
    instead of guessing. A path stays unrelated until the user says it is in scope.
 
+   If Simplify is selected, pin its base SHA from the assignment or the known start of the
+   accepted implementation. Read the committed diff from that base to `HEAD` and the current
+   working-tree changes. Record ownership across both, including in-scope untracked files,
+   before dispatch. A committed change does not establish ownership of later edits to that
+   file. Keep paths with mixed ownership out of edits and whole-file staging until resolved.
+
 3. If any unrelated path appears in `git diff --cached --name-only`, stop here. Name those paths and
    ask the user to commit or unstage them before the run continues — a flow commit taken while
    unrelated content sits in the index carries that content.
@@ -165,22 +171,36 @@ here is one input to it.
 
 ### Step 1: Simplify
 
-**Run when:** 1 is in the resolved step set, which only happens when the user chose Simplify in Question 2.
+**Run when:** 1 is in the resolved step set. The user or an applicable standing policy chooses Simplify.
 
-Run the code-simplifier agent to elegantly simplify the implementation without losing functionality.
+Resolve the active session-flow package as in [Runtime Integration](../../references/runtime-integration.md#resolving-the-package).
+Use `agents/code-simplifier.md` in the active plugin. For standalone installs, including
+`--skills-only`, use `code-simplifier.md` beside the active `session-post-implementation/SKILL.md`.
+Resolve `references/code-economy.md` from the same package and pass both absolute paths. Never
+search for another installed copy.
 
-Try dispatching code-simplifier in this order:
-1. Marketplace plugin: `subagent_type="code-simplifier:code-simplifier"` (if installed)
-2. Bundled agent: `subagent_type="code-simplifier"` (from session-flow package)
+Use a different agent only when the user or project instructions explicitly select it by a verified
+host agent ID or a concrete instructions file. Dispatch that exact agent, or give the selected file
+to the host's trusted general-purpose agent. Otherwise use `session-flow:code-simplifier` only if
+the host verifies the qualified identity belongs to the active package. When this identity is
+unavailable, use the host's trusted general-purpose agent and have it read the resolved bundled
+`code-simplifier.md` before editing. A bare name or marketplace installation alone cannot select a
+provider. If the selected route or its instructions are unavailable, report the reason, skip
+Simplify and return to the invoking workflow.
 
-If neither is available, skip this step and proceed to Step 2.
+Require every selected agent, including overrides, to follow the bundled scope, checks and report
+rules and the first-principles method in `code-economy.md`. Include these fields in the dispatch.
 
-```
-Task tool: subagent_type=[resolved from above]
-prompt: "Simplify and refine the recently modified code for clarity, consistency, and maintainability while preserving all functionality, and remove what the implementation left behind: dead code, temporary helpers, debug output, scratch files. Do not run the full test suite at this stage; individual tests are fine."
-```
+- Work item `SEQ-NNN` and task ID when applicable, the absolute source checkout, current source
+  revision, and the implementation base SHA.
+- Accepted scope, implementation-owned paths and changes, and the explicit write boundary from
+  the ownership snapshot. For a task, also pass `allowed_paths` and enforce both boundaries.
+- Exact targeted test commands and working directory. Require the baseline before edits and
+  rerun the affected checks after edits. Preserve tests and unrelated changes.
 
-Wait for completion. Review the changes made.
+Wait for the result, review the diff against the pre-pass snapshot and verify the write boundary.
+Report the agent actually used, including any fallback and its instructions source, with the checks
+and net changes.
 
 ### Step 2: Review
 

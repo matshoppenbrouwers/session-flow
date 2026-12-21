@@ -27,6 +27,7 @@ BYTES_PER_TOKEN = 4
 # Ceiling in bytes per measured file: the size when the baseline was taken, plus about 25 percent,
 # rounded up to the next thousand. The comment is the size at that time.
 CEILINGS = {
+    "skills/code-economy-auditor/SKILL.md": 4000,  # 2928
     "skills/security-liability-audit/SKILL.md": 11000,  # 8118
     "skills/session-add-task/SKILL.md": 15000,  # 11742
     "skills/session-brainstorm/SKILL.md": 7000,  # 5160
@@ -44,7 +45,7 @@ CEILINGS = {
     "skills/session-verify/SKILL.md": 32000,  # 25212
     "skills/update-architecture/SKILL.md": 16000,  # 12079
     "agents/code-reviewer.md": 9000,  # 6677
-    "agents/code-simplifier.md": 9000,  # 6550
+    "agents/code-simplifier.md": 4000,  # 3159
     "agents/codebase-researcher.md": 6000,  # 4491
     "agents/external-researcher.md": 7000,  # 5075
     "agents/security-auditor.md": 8000,  # 5854

@@ -1,8 +1,8 @@
 {
-  "include": ["scripts", "tests", "dev"],
+  "include": ["scripts", "skills/code-economy-auditor/audit.py", "tests", "dev"],
   "exclude": ["**/__pycache__"],
   "pythonVersion": "3.9",
   "extraPaths": ["scripts"],
   "typeCheckingMode": "basic",
-  "strict": ["scripts"]
+  "strict": ["scripts", "skills/code-economy-auditor/audit.py"]
 }

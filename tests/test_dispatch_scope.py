@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SEQUENCE = REPO_ROOT / "_devdocs" / "todo" / "SEQUENCE.md"
+LEGACY = REPO_ROOT / "tests" / "fixtures" / "lifecycle" / "repair" / "legacy"
+SEQUENCE = Path("_devdocs/todo/SEQUENCE.md")
 DISPATCH_SKILLS = (
     REPO_ROOT / "skills" / "session-next" / "SKILL.md",
     REPO_ROOT / "skills" / "session-delegation" / "SKILL.md",
@@ -80,18 +81,25 @@ def whole_file_branches(skill_text: str) -> list[str]:
 class AnchorScopeTest(unittest.TestCase):
     """Every anchored entry names one task, so a scope can be resolved from it."""
 
-    def setUp(self):
-        self.sequence_text = SEQUENCE.read_text(encoding="utf-8")
-
     def test_sequence_entries_are_parsed(self):
-        self.assertGreater(len(entry_links(self.sequence_text)), 1)
+        entries = entry_links((LEGACY / SEQUENCE).read_text(encoding="utf-8"))
+        self.assertGreater(len(entries), 1)
+        self.assertIn(("SEQ-405", "_devdocs/todo/2026-08-30-demo-plan.md", "3A-1"), entries)
 
     def test_every_anchor_resolves_to_one_task_heading(self):
-        self.assertEqual([], anchor_problems(self.sequence_text, REPO_ROOT))
+        # A fresh checkout contains the fixture. Also exercise the maintainer's archive if present.
+        roots = [LEGACY]
+        if (REPO_ROOT / SEQUENCE).is_file():
+            roots.append(REPO_ROOT)
+        for root in roots:
+            with self.subTest(root=root):
+                sequence = (root / SEQUENCE).read_text(encoding="utf-8")
+                self.assertGreater(len(entry_links(sequence)), 1)
+                self.assertEqual([], anchor_problems(sequence, root))
 
     def test_unresolvable_anchor_is_reported(self):
-        entry = "- [ ] SEQ-900 P1: Invented entry → _devdocs/todo/2026-09-07-astra-phase-1-flow-safeguards.md#9Z-9\n"
-        problems = anchor_problems(entry, REPO_ROOT)
+        entry = "- [ ] SEQ-900 P1: Invented entry → _devdocs/todo/2026-08-30-demo-plan.md#9Z-9\n"
+        problems = anchor_problems(entry, LEGACY)
         self.assertEqual(1, len(problems), problems)
         self.assertIn("matched 0 task headings", problems[0])
 

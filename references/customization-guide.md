@@ -101,32 +101,41 @@ Skills auto-detect the other documentation directories. Configure what deviates 
 
 ## Override Agents
 
-Session-flow bundles six agents: `code-reviewer`, `code-simplifier`, `codebase-researcher`, `external-researcher`, `security-auditor`, and `test-author`. You can replace any of them with your own.
+### Simplify
 
-### Precedence order (highest wins):
+When you add Simplify, post-implementation and delegation default to the bundled
+`session-flow:code-simplifier`. Installing another agent with the same name leaves this choice
+unchanged. To override it, specify a verified agent ID or an exact instructions file in your
+request or project instructions. For example, "Add Simplify and use
+`code-simplifier:code-simplifier` for this pass."
+
+On a host that cannot verify the qualified bundled name, a general agent reads the active
+package's `agents/code-simplifier.md`. Standalone installs keep that file beside the
+post-implementation skill, even with `--skills-only`. The [method](code-economy.md), write
+boundaries and verification rules apply to overrides too. The report names the agent and its
+instructions. If the selected option is unavailable, the workflow reports the gap.
+
+### Reviewer precedence
 
 1. **Project-level:** `.claude/agents/code-reviewer.md` in your repo
 2. **User-level:** `~/.claude/agents/code-reviewer.md` in your home directory
-3. **Marketplace plugin:** e.g., `code-simplifier:code-simplifier` (if installed)
+3. **Marketplace plugin:** a reviewer plugin, if installed
 4. **Package-bundled:** `session-flow/agents/code-reviewer.md`
 
-### To override:
+### Custom reviewer
 
-Create a file at `.claude/agents/code-reviewer.md` (or whichever agent) in your project. Follow the agent format:
+Create `.claude/agents/code-reviewer.md` in your project with this frontmatter.
 
 ```yaml
 ---
 name: code-reviewer
 description: Your custom reviewer description.
 tools: Read, Grep, Glob, Bash
+model: inherit
 ---
 ```
 
 Then write your review instructions below the frontmatter. Post-implementation will automatically pick up your version.
-
-### Marketplace plugins:
-
-If you have a marketplace plugin installed (e.g., `code-simplifier:code-simplifier`), session-post-implementation detects it and uses the plugin instead of the bundled agent. No configuration needed.
 
 ---
 
@@ -151,7 +160,7 @@ If a specific agent genuinely needs a different tier than the session default:
 1. **Project-level override** — create `.claude/agents/code-reviewer.md` in your repo with `model: opus` (or whatever) in the frontmatter.
 2. **User-level override** — create `~/.claude/agents/code-reviewer.md` for all your projects.
 
-The precedence rules above apply: project wins over user wins over bundle.
+For the reviewer, project wins over user. For Simplify, select the override explicitly.
 
 ### Custom agents you write
 

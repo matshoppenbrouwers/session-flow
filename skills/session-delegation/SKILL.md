@@ -98,7 +98,7 @@ while a named task is not done:
   2. Group into: sequential (one ready) vs parallel (several ready)
   3. Check the group's allowed_paths do not overlap (Step 1's table)
   4. Claim each task in the group, then dispatch it (Step 4)
-  5. On completion, record-result against the claimed identity (Step 5); a passed result closes the task
+  5. Run Simplify if selected, then record-result against the claimed identity (Step 5); a passed result closes the task
   6. A task counts as finished for its dependents only once `done`
   7. Repeat
 ```
@@ -152,7 +152,16 @@ Entries may be exact paths or directory globs (`src/lib/governor/**`). Pass them
 
 ### Step 5: Record Each Result and Close Out
 
-As each task returns, record its outcome against the identity that was claimed. One payload, sent as a file; run `session-flow.py schema record-result` for the fields.
+If the user or an applicable standing policy chose Simplify, run it only after the implementation
+passes and the implementer stops writing. The task's claim must still hold. Follow
+[/session-post-implementation Step 1](../session-post-implementation/SKILL.md#step-1-simplify) for
+agent selection and the dispatch contract. Use this task's identity, accepted scope, recorded checkout
+and base SHA, `allowed_paths`, and test commands. Snapshot ownership of committed and working-tree
+changes against that base before dispatch. Keep the same claim actor. If Simplify edits the code,
+obtain a fresh exact-commit handoff and checks covering the final revision before `record-result`.
+
+Record each outcome against the identity that was claimed. One payload, sent as a file; run
+`session-flow.py schema record-result` for the fields.
 
 ```json
 {"coordinator": "session-delegation", "actor": "agent:<task ID>", "seq": "SEQ-042", "task": "A2", "expect_revision": 3,
@@ -185,7 +194,6 @@ Then run `render`. Never write progress into a generated view.
 ### Step 6: Optional Quality Gates
 
 For consequential tasks (P1, several files), optionally run after completion:
-- `code-simplifier` agent for cleanup, resolved as `/session-post-implementation` Step 1 resolves it
 - `code-reviewer` agent for review
 
 ### Step 7: Report

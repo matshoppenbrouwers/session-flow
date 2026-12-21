@@ -44,6 +44,10 @@ a change to a skill or an agent:
 3. Verify each skill triggers correctly by invoking its slash command
 4. Run through the full chain on a sample project
 
+For Simplify and `/code-economy-auditor`, use the [code economy evaluation](dev/code_economy_eval/README.md)
+to check agent choices and the evidence behind each recommendation. The installation tests cover
+the packaged files, including standalone installs with a local agent of the same name.
+
 ### Measuring context cost
 
 `tests/test_token_baseline.py` measures every skill, agent and command in bytes, with bytes/4 as a
@@ -60,7 +64,7 @@ of the suite or of the installed plugin, because the transcript format is not a 
 ## Type Checking
 
 The runtime is type-checked with [pyright](https://github.com/microsoft/pyright): `strict` for
-`scripts/` (the entrypoint and the `session_flow` package), `basic` for `tests/` and `dev/`, against
+`scripts/` and `skills/code-economy-auditor/audit.py`, `basic` for `tests/` and `dev/`, against
 Python 3.9. `pyrightconfig.json` at the repository root holds the settings, so run it from there
 with no arguments:
 

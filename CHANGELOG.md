@@ -1,5 +1,31 @@
 # Changelog
 
+## 3.6.0 (2026-12-21)
+
+### Code economy
+
+- `/code-economy-auditor` investigates files, directories, components or questions that cross
+  component boundaries. It needs no work item. It inventories the whole scope, prioritizes
+  batches and verifies each one in isolation. You can resume from the private audit directory.
+- A dated Markdown report compares the original with competing implementations. It shows
+  before and after code, measures repeated work as well as code size, and explains which
+  alternatives failed and why. Verified changes come in a separate patch. The checkout
+  stays untouched, including uncommitted changes.
+- On supported Git checkouts the bundled Python helper records the baseline and batch
+  evidence, checks that the inputs are current and replays the combined patch on a fresh
+  copy. The auditor runs the tests and judges which changes preserve behavior.
+
+### Simplify
+
+- Simplify remains an opt-in add-on. Each pass considers how to implement the same behavior
+  from scratch within the task's changes. It runs focused checks before and after edits and
+  reports net changes and opportunities for a wider audit. Delegation now runs a selected
+  pass before recording the task result.
+- Previously an installed marketplace simplifier took precedence. The bundled
+  `session-flow:code-simplifier` now runs by default unless you explicitly select another
+  agent. Hosts without qualified dispatch can use a general agent with the packaged
+  instructions, including in standalone skills-only installs. The report names the agent used.
+
 ## 3.5.0 (2026-12-20)
 
 ### Goal mode

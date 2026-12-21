@@ -34,6 +34,15 @@ package and the `references/` tree, verifies the staged runtime, and only then a
 entry files. A skill installed without its support package would fail on first use, so a failed
 verification leaves the previous state alone.
 
+The standalone installer keeps existing files by default. To refresh existing skills while
+keeping your local agents and commands, review `./install.sh --skills-only --force --dry-run`
+and then omit `--dry-run`. This replaces the skills and their support files, including the
+bundled Simplify instructions beside the post-implementation skill.
+
+You can run `/code-economy-auditor` on existing code as soon as the package is installed. It
+needs no work item. For example, `/code-economy-auditor src/imports/` evaluates the directory
+in private copies and leaves a report and any verified patch outside the checkout.
+
 ## 3. A new project: `/session-init`
 
 `/session-init` asks three questions and nothing else.

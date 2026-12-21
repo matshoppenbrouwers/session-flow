@@ -1,9 +1,9 @@
 # session-flow - Claude Code plugin for session workflow orchestration
 
-**session-flow** is a [Claude Code](https://claude.com/claude-code) plugin with **16 skills** and **6 agents** covering research, design, task planning, agent delegation, post-implementation, evidence-based verification, work-root repair, and release. Version 2 stores work as persistent records with stable identities, accepted scope, dependencies, claims, and outcomes. Skills guide the AI through the workflow; a Python runtime validates and stores work-item changes. See [enforcement limits](#what-the-runtime-enforces) for the distinction.
+**session-flow** is a [Claude Code](https://claude.com/claude-code) plugin with **17 skills** and **6 agents** for research, design, task planning, delegation, review, verification and release. It also runs standalone audits for code economy and security. A Python runtime stores work items with stable identities, accepted scope, dependencies, claims and outcomes. See [what the runtime enforces](#what-the-runtime-enforces).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Skills: 16](https://img.shields.io/badge/Skills-16-green)
+![Skills: 17](https://img.shields.io/badge/Skills-17-green)
 ![Agents: 6](https://img.shields.io/badge/Agents-6-orange)
 
 > **Install in Claude Code:** `/plugin marketplace add matshoppenbrouwers/session-flow` then `/plugin install session-flow@session-flow`
@@ -61,7 +61,7 @@ Use the installation's actual scope if it is project or local rather than user.
 
 ### Codex packaging
 
-This repository ships Claude Code plugin manifests. It does not ship a Codex manifest or a Codex marketplace. Using it in Codex requires a separately maintained package with `.codex-plugin/plugin.json` and host-appropriate skill/agent setup. That package must include the v2 runtime (`scripts/`), `skills/`, `references/`, and `.claude-plugin/plugin.json`, which the runtime reads for its version. Copying only the skills is insufficient.
+This repository ships Claude Code plugin manifests. It does not ship a Codex manifest or a Codex marketplace. Using it in Codex requires a separately maintained package with `.codex-plugin/plugin.json` and host-appropriate skill/agent setup. That package must include the v2 runtime (`scripts/`), `skills/` with all resources, `references/`, the bundled instructions under `agents/`, and `.claude-plugin/plugin.json`, which the runtime reads for its version. A host without qualified agent dispatch can pass the bundled Simplify instructions to a general agent.
 
 Update the adapted package's source and refresh its installation through your Codex marketplace, then start a new session. Updating the Claude Code marketplace does not update a separate Codex package. The repository's `install.sh` targets Claude Code.
 
@@ -95,6 +95,7 @@ Existing namespaces are reused. No setup or migration writes happen during the s
 | **session-release** | `/session-release` | Versioned artifacts, updated satellite content |
 | **update-architecture** | `/update-architecture` | Surgical architecture doc updates |
 | **security-liability-audit** | `/security-liability-audit` | Technical security + legal liability findings |
+| **code-economy-auditor** | `/code-economy-auditor` | A dated report and a separate, unapplied patch for verified improvements |
 | **session-debug** | `/session-debug` | A root cause found and fixed, one hypothesis at a time |
 
 ## Entry Points
@@ -114,6 +115,7 @@ You don't have to start at step 1:
 | A completed feature/plan that needs proof it works | `/session-verify` - falsification-based evidence artifact |
 | Tested code ready to ship | `/session-release` - bump version, package, verify |
 | A specific security concern | `/security-liability-audit` - standalone security + liability scan |
+| A file, component or workflow that could do less work | [`/code-economy-auditor`](#code-economy) |
 | A bug or failing test | `/session-debug` - find the cause before changing anything |
 
 ## The Chain in Practice
@@ -278,6 +280,36 @@ The audit covers two dimensions:
 
 The audit can also run standalone via `/security-liability-audit`.
 
+## Code economy
+
+Choose Simplify as an add-on to refine the current task's changes in place. It starts with the
+behavior the code must preserve and asks how you would implement it today. For example, a lookup
+inside a loop may become one batch read if the result still preserves input order and duplicates.
+The agent checks the original and revised behavior, reports its edits and flags wider opportunities
+under "Worth a deeper audit".
+
+For a separate investigation, name the files, directory, component or question. You can run this
+without a work item or `/session-init`.
+
+```text
+/code-economy-auditor src/imports/
+/code-economy-auditor Can the importer and preview share validation without changing error order?
+```
+
+The auditor inventories the whole scope, including uncommitted inputs. For large scopes it
+prioritizes batches, verifies each independently and records progress until it covers the full
+inventory. Give it the same private audit directory to resume. It works on copies outside the
+checkout and checks the combined recommendation against the original input.
+
+The dated Markdown report shows actual before and after code, costs, tests and counterexamples.
+It explains why some changes are worth making and which complexity to keep. Verified improvements
+come as a separate patch for review. The audit leaves the checkout alone. If no change qualifies,
+the report explains why. Keep the directory private because it contains source copies.
+See the [artifact instructions](skills/code-economy-auditor/references/artifacts.md) for supported
+inputs, the [report template](skills/code-economy-auditor/references/report-template.md) for the
+evidence and a [worked example](dev/code_economy_eval/README.md#worked-example) where two shorter
+versions changed the error a caller received.
+
 ## Bundled Agents
 
 | Agent | Used By | Purpose |
@@ -285,15 +317,15 @@ The audit can also run standalone via `/security-liability-audit`.
 | **codebase-researcher** | research-design (research + design phases) | Answer one question about the existing code, with file:line citations. Read-only |
 | **external-researcher** | research-design (research phase) | Research docs, specs, and prior art outside the repo, with source validation. No repo access |
 | **test-author** | delegation (once for the named multi-task set, before implementers) | Write acceptance tests for the selected work |
-| **code-simplifier** | post-impl step 1 (opt-in add-on) | Simplify recently changed code and remove what the implementation left behind |
+| **code-simplifier** | post-impl or delegation (opt-in) | Reconsider the task's implementation from first principles and check that behavior is preserved |
 | **code-reviewer** | post-impl step 2 | Find bugs, security issues, and requirement gaps |
 | **security-auditor** | post-impl step 3 | Technical security + legal liability audit |
 
-Four bundled Claude Code agents declare `model: inherit`; `codebase-researcher` and `external-researcher` declare `model: sonnet`. Override agents with your own versions in `.claude/agents/`. A Codex adaptation needs its own mapping of these agent settings.
+Four bundled Claude Code agents declare `model: inherit`. `codebase-researcher` and `external-researcher` declare `model: sonnet`. A Codex adaptation needs its own mapping of these agent settings.
 
 `external-researcher` declares only `WebSearch` and `WebFetch` tools, with no repository-reading tool. Compact work through `/session-next` does not require a separate test-author dispatch.
 
-If you have the marketplace `code-simplifier:code-simplifier` plugin installed, session-post-implementation uses it automatically instead of the bundled agent when you add the Simplify step.
+Simplify uses the bundled `session-flow:code-simplifier` by default, even with a same-named local or marketplace agent installed. To override it, name the agent explicitly when choosing Simplify. The report identifies the agent that ran.
 
 ## Customization
 
@@ -330,7 +362,7 @@ Repository methods return domain objects, never ORM rows - keeps persistence swa
 
 `paths.runbook` is optional and `/session-init` does not write it. It points at the file that says how the project commits, pushes and deploys, and `/session-next` reads it when you ask it to deliver. When the key is unset, `/session-next` looks in `CLAUDE.md` or `AGENTS.md`, then asks, and offers to record your answer here.
 
-Override agents by placing custom versions at `~/.claude/agents/` (user) or `.claude/agents/` (project). See [references/customization-guide.md](references/customization-guide.md) for details.
+You can override the reviewer in `~/.claude/agents/` (user) or `.claude/agents/` (project). See [agent overrides](references/customization-guide.md#override-agents) for details.
 
 ## Context Usage
 
@@ -360,6 +392,7 @@ session-flow stores work records and curated lessons; it does not bundle convers
 ## References
 
 - [Workflow Overview](references/workflow-overview.md) - Full chain diagram, artifact flow, skip patterns
+- [Code economy](references/code-economy.md) - The method shared by Simplify and the standalone auditor
 - [Adoption Note](references/adoption-note.md) - What happens on a machine that has never run it, step by step
 - [Work Item Contract](references/work-item-contract.md) - Record shape, identity, lifecycle, and what each command may change
 - [Sequence Grammar](references/sequence-grammar.md) - What `render` emits, token by token

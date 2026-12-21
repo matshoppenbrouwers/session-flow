@@ -8,11 +8,10 @@ authors:
 repository-code: "https://github.com/matshoppenbrouwers/session-flow"
 url: "https://github.com/matshoppenbrouwers/session-flow"
 abstract: >-
-  session-flow is a Claude Code plugin that orchestrates the full software
-  development lifecycle through a chain of 16 skills and 6 agents — research,
-  design, task planning, agent delegation, post-implementation, evidence-based
-  verification, and release — with dependency-aware parallelization, a standing
-  task backlog, and a security & liability audit.
+  session-flow is a Claude Code plugin with 17 skills and 6 agents for research,
+  design, task planning, parallel agent delegation, post-implementation review,
+  verification and release. It tracks work in a backlog and supports standalone
+  audits for code economy or security and liability.
 keywords:
   - claude-code
   - claude
@@ -26,5 +25,5 @@ keywords:
   - task-planning
   - code-review
 license: MIT
-version: 3.5.0
-date-released: "2026-12-20"
+version: 3.6.0
+date-released: "2026-12-21"
