@@ -315,7 +315,10 @@ runtime itself does.
   "<SEQ>@<accepted_at>"}`, so each acceptance counts its own capacity, and a widening cites source
   `continuation-policy` with that revision. A malformed stored value (only a hand edit makes one)
   is refused as `invalid-policy` when a claim or widening reads it.
-- `policy` and `doctor` report `source`: `item` (only `policy --seq`), `repo` or `none`. `doctor`
+- `policy` and `doctor` report `source`: `item` (only `policy --seq`), `repo` or `none`. With
+  `--seq`, `policy` reports `autonomy` and `source` for that item: `"goal"` only when its own
+  acceptance policy or a repository policy whose scope covers it applies, and otherwise `"guided"`
+  and `"none"`, with the repository policy still in `goal` and `covers.covered` `false`. `doctor`
   checks the repository policy only.
 
 Under a scope that names its items, records of other items keep guided behaviour, so a second

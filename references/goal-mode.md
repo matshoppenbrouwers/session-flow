@@ -1,7 +1,7 @@
 # Goal mode
 
 How a coordinator carries accepted work to a verified result without returning to the user between
-steps, and where it still stops. Read this file only when goal mode is set for the work: `policy --seq <item>` reports `"autonomy": "goal"`, because the item's acceptance carries a `continuation` ("Per-item goal mode" below) or the `continuation` policy in `.session-flow.json` sets `"autonomy": "goal"`. Without either the run is guided: every skill
+steps, and where it still stops. Read this file only when goal mode is set for the work: `policy --seq <item>` reports `"autonomy": "goal"`, because the item's acceptance carries a `continuation` ("Per-item goal mode" below) or the `continuation` policy in `.session-flow.json` sets `"autonomy": "goal"` and its `scope.seq` covers the item. Without either the run is guided: every skill
 behaves as its own text says, and nothing here applies.
 
 Goal mode changes when the coordinator asks the user. It does not change what the runtime allows,
@@ -42,7 +42,10 @@ python3 -B "$ENTRYPOINT" --project-root "$PROJECT_ROOT" policy --seq SEQ-042
 ```
 
 `policy` is read-only. It returns the validated policy, the capacity `spent` and `remaining`, the
-effective `hard_stops`, and whether the policy `covers` the named item. A malformed goal policy is
+effective `hard_stops`, and whether the policy `covers` the named item. With `--seq`, `autonomy` and
+`source` are that item's mode: an item the repository policy does not cover reports `"autonomy":
+"guided"` and `"source": "none"`, while `goal` still shows the repository policy and
+`covers.covered` is `false`. A malformed goal policy is
 refused as `invalid-policy`, and the message names the field and the fix; report it to the user and
 stop. The runtime refuses, among others, an unknown `autonomy`, a missing `scope`, `capacity` or
 `envelope`, a `tokens` capacity (the runtime cannot observe tokens), an action such as `push`,
@@ -85,7 +88,8 @@ anything is written. Any other key is refused.
 
 Claims, widening corrections and `policy --seq` use it as the repository policy is used; a widening
 correction cites source `continuation-policy` with the `revision` that `policy --seq <item>` reports
-(`<item>@<accepted_at>`). `policy` reports `"source"`: `item`, `repo` or `none`. `doctor` checks the
+(`<item>@<accepted_at>`). `policy` reports `"source"`: `item`, `repo` or `none` (no goal policy
+applies to the item). `doctor` checks the
 repository policy only, so find an item's goal mode with `policy --seq <item>`.
 
 ### What the runtime enforces

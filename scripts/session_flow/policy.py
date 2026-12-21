@@ -601,17 +601,20 @@ def check_widening(request: Request, current: Record, updated: RecordContent, co
 def report(request: Request) -> ResultObject:
     """The `policy` command: the mode in force, where it came from, the goal policy, and what is spent.
 
-    With `--seq`, an item's own acceptance policy is reported in preference to the repository's.
+    With `--seq`, `autonomy` and `source` are that item's mode: its own acceptance policy wins over
+    the repository's, and a repository goal policy whose scope does not cover the item leaves it
+    guided. `goal` and `covers` still show that policy, so its run stays visible.
     """
-    stored = configured_policy(request)
     seq = records.parse_item_id(request["seq"]) if request.get("seq") else None
     goal = goal_policy(request, seq)
+    covered = covers(request, goal, seq) if goal and seq else None
+    applies = goal is not None and covered is not False
     answer: ResultObject = {
-        "autonomy": AUTONOMY_GOAL if goal else autonomy_of(stored),
-        "source": source_of(goal),
-        "policy": stored,
+        "autonomy": AUTONOMY_GOAL if applies else AUTONOMY_GUIDED,
+        "source": source_of(goal) if applies else SOURCE_NONE,
+        "policy": configured_policy(request),
         "goal": None,
-        "covers": None,
+        "covers": None if covered is None else {"seq": seq, "covered": covered},
     }
     if goal is None:
         return answer
@@ -621,8 +624,6 @@ def report(request: Request) -> ResultObject:
         "spent": {"items": used["items"], "tasks": used["tasks"]},
         "remaining": remaining(goal, used),
     }
-    if seq:
-        answer["covers"] = {"seq": seq, "covered": covers(request, goal, seq)}
     return answer
 
 
