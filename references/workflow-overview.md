@@ -14,15 +14,16 @@ session-init ──> gatekeeper ──> brainstorm ──> research-design ─�
        work layer:  gatekeeper / add-task / brainstorm / debug ──> captured work item ──> accepted ──> groom / task-planning ──> next / delegation
 
        side entry:  debug ──> the cause of a bug or failing test, found and fixed
+       standalone:  code-economy-auditor ──> private report and any verified, unapplied patch
 ```
 
-**Data flows left to right.** Each stage produces artifacts consumed by the next. Stages can be entered independently if their input artifacts already exist. The **work layer** runs alongside the chain: every entry path captures a work item under an identity, and `SEQUENCE.md` is the generated view of those items — read it to find work, never to change it.
+Each stage produces artifacts consumed by the next. Stages can be entered independently if their input artifacts already exist. The work layer captures items under stable identities and generates `SEQUENCE.md`. The standalone code economy audit needs no work item or project setup. Only an explicit request to capture a follow-up takes it into the work layer through `/session-add-task`.
 
 ## The Lifecycle Contract
 
-Four rules hold across every skill below. They are the reason the chain is not simply "a file exists, therefore do it".
+These rules apply to work items in the chain.
 
-- **Capture allocates identity.** Every entry path records a work item through the runtime, in `captured`, with its own `SEQ-NNN`. Nothing downstream refers to work by filename or by date.
+- **Capture allocates identity.** The runtime records each new work item in `captured` with its own `SEQ-NNN`. Nothing downstream refers to work by filename or by date.
 - **Acceptance is separate from capture.** `captured` is not executable. An authority accepts a named scope revision, and the acceptance names that revision's fingerprint. A linked breakdown file confers no eligibility, and `[auto]` is provenance, never authority.
 - **Dispatch is bounded by task ID.** Delegation receives explicit task identities plus their permitted prerequisite closure. An unknown prerequisite, a cycle, an overlapping write scope, a stale claim, or changed accepted scope stops dependent dispatch.
 - **Completion requires applicable evidence.** A task can pass while the parent still needs integration or delivery. The parent reaches `done` only on evidence that applies to the accepted scope; premature closure is reopened under the same identity with a correction record.
@@ -33,7 +34,7 @@ Four rules hold across every skill below. They are the reason the chain is not s
 
 | Stage | Produces | Consumed By |
 |-------|----------|-------------|
-| **session-init** | `.session-flow.json`, the work root and its `namespace.json`, `architecture/`, the generated `SEQUENCE.md`, CLAUDE.md/AGENTS.md sequence block | All other skills (path resolution) |
+| **session-init** | `.session-flow.json`, the work root and its `namespace.json`, `architecture/`, the generated `SEQUENCE.md`, CLAUDE.md/AGENTS.md sequence block | Skills that use work items |
 | **gatekeeper** | Triage verdicts; captured work items, or an escalation to research-design | add-task / research-design |
 | **research-design** | Research report; `spec.md` and `plan.md` on the work item when the work warrants them | task-planning |
 | **task-planning** | Task records under `work/seq-NNN/tasks/`, each with dependency IDs, allowed paths, and scope fingerprint | delegation |
@@ -45,6 +46,7 @@ Four rules hold across every skill below. They are the reason the chain is not s
 | **session-verify** | Evidence against the accepted scope — criteria, code revision, environment, result, limitations — plus probes under `_verification/probes/` | release (pre-flight gate) |
 | **update-architecture** | Updated architecture markdown files reflecting current code state | (consumed by humans and future sessions) |
 | **release** | Version-bumped files, changelog entry, tagged commit, verified satellite content | (end of chain) |
+| **code-economy-auditor** | A private dated report, saved progress and a separate unapplied patch for verified changes | Maintainer review |
 
 ---
 
@@ -66,6 +68,7 @@ Not every workflow starts at `session-init`. Pick your entry based on what alrea
 | Code polished, ready to ship | `release` | Version bump, changelog, tag, satellite verification |
 | Code changed, docs stale | `update-architecture` | Surgically updates architecture docs to match code |
 | A bug or failing test | `session-debug` | Finds the cause before anything is changed |
+| A component or cross-component question | `code-economy-auditor` | Inventory the scope and test alternatives in isolated copies, one batch at a time |
 
 ---
 
@@ -95,7 +98,7 @@ need it. The table above says what "too small" means for each stage.
 Skills dispatch agents for specialized work. Here is the mapping:
 
 ### post-implementation dispatches:
-1. **code-simplifier** (Simplify step, opt-in add-on) — Simplifies recently changed code for clarity and maintainability, and removes what the implementation left behind
+1. **code-simplifier** (Simplify, opt-in) reconsiders the current implementation from first principles within its allowed changes.
 2. **code-reviewer** (Review step) — Finds bugs, security issues, and requirement gaps
 
 ### post-implementation also invokes:
@@ -103,11 +106,17 @@ Skills dispatch agents for specialized work. Here is the mapping:
 
 ### delegation dispatches:
 - **General-purpose agents** for task execution (one agent per independent task or parallel group)
+- **code-simplifier** only when chosen, before the task result is recorded
 
-### Agent override precedence:
+### Agent selection
+
+Simplify defaults to the bundled `session-flow:code-simplifier`. A general agent can read the
+bundled instructions if the host cannot verify the qualified name. Another provider requires
+an [explicit override](customization-guide.md#simplify). The reviewer keeps its precedence order.
+
 1. Project-level agents (`.claude/agents/`) — highest priority
 2. User-level agents (`~/.claude/agents/`)
-3. Marketplace plugins (e.g., `code-simplifier:code-simplifier`)
+3. Marketplace reviewers
 4. Package-bundled agents (`session-flow/agents/`) — lowest priority
 
 If you have a custom `code-reviewer.md` in your project's `.claude/agents/`, post-implementation uses it instead of the bundled one.
@@ -116,7 +125,7 @@ If you have a custom `code-reviewer.md` in your project's `.claude/agents/`, pos
 
 ## Path Resolution
 
-Every skill needs to find the work root and the project's documentation directories (sequence, architecture, direction). They all follow the same resolution order:
+Skills that need the work root and project documentation directories use this resolution order.
 
 ### Resolution order:
 1. **Config file:** Read `.session-flow.json` in the project root. It contains explicit paths under a nested `paths` object:
@@ -175,7 +184,7 @@ debug              → "Cause found and fixed; run /session-post-implementation 
 ```
 
 ### Work layer
-Every entry path captures a work item under its own identity. The generated `SEQUENCE.md` is the view of those items:
+Each entry into this layer captures a work item under its own identity. The generated `SEQUENCE.md` is the view of those items:
 
 ```
 gatekeeper / add-task / brainstorm / debug ──> captured ──> accepted ──> groom (prepare) ──> next / delegation (execute)
@@ -222,4 +231,5 @@ When the `continuation` policy sets `"autonomy": "goal"`, the delegation, post-i
 | `/session-verify` | session-verify | Evidence-based verification against design spec |
 | `/session-release` | session-release | Version bump, tag, publish |
 | `/update-architecture` | update-architecture | Update architecture docs |
+| `/code-economy-auditor` | code-economy-auditor | Assess the full scope and explain verified improvements without editing the checkout |
 | `/session-status` | (command) | Report the active work item, its tasks, and the backlog |

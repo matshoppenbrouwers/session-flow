@@ -284,6 +284,11 @@ for skill_dir in "$REPO_DIR"/skills/*/; do
     skill_dest="$TARGET/skills/$skill_name"
 
     install_tree "$skill_dir" "$skill_dest" SKILL.md
+    # Keep the built-in instructions available even in skills-only installs
+    # and when a local agent owns the unqualified name.
+    if [[ "$skill_name" == "session-post-implementation" ]]; then
+        install_file "$REPO_DIR/agents/code-simplifier.md" "$skill_dest/code-simplifier.md"
+    fi
     if [[ "$DRY_RUN" != "true" ]]; then
         require_present "$skill_name resources" "$(missing_in_tree "$skill_dir" "$skill_dest" SKILL.md)"
     fi

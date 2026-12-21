@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "Session workflow orchestration for Claude Code",
-    "version": "3.5.0"
+    "version": "3.6.0"
   },
   "plugins": [
     {
       "name": "session-flow",
       "source": "./",
-      "description": "Complete 16-skill development lifecycle chain: init, research-design, task-planning, delegation, post-implementation, verification, work-root repair, release, plus security & liability audit. Each work item is recorded in a versioned work root under a project namespace, and the sequence (backlog) is generated from those records rather than edited by hand. Requires Python 3.9+ on the host. Features dependency-aware parallelization, collaborative brainstorming, and evidence-based verification.",
-      "version": "3.5.0"
+      "description": "17 skills for Claude Code, including collaborative design, parallel task execution, verification, release and standalone audits for code economy or security and liability. The plugin generates a backlog from versioned work items. Requires Python 3.9+ on the host.",
+      "version": "3.6.0"
     }
   ]
 }

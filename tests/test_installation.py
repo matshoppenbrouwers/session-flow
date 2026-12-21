@@ -36,6 +36,9 @@ WITHOUT_RUNTIME_PACKAGE = 'SUPPORT_PACKAGE=("scripts/session-flow.py" "reference
 ENTRYPOINT = "scripts/session-flow.py"
 DESCRIPTOR = "session-flow-runtime.json"
 DESCRIPTOR_SKILL = "session-next"
+SIMPLIFIER = Path("agents/code-simplifier.md")
+STANDALONE_SIMPLIFIER = Path("skills/session-post-implementation/code-simplifier.md")
+AUDIT_HELPER = Path("skills/code-economy-auditor/audit.py")
 
 REFERENCE_RE = re.compile(
     r"(?:\$\{CLAUDE_PLUGIN_ROOT\}/|<RESOLVED_PLUGIN_ROOT>/|\.\.\./)?"
@@ -207,6 +210,10 @@ class CleanInstallTest(unittest.TestCase):
             "skills/security-liability-audit/references/technical-security.md",
             "skills/security-liability-audit/references/legal-liability.md",
             "skills/session-debug/references/root-cause-tracing.md",
+            "skills/code-economy-auditor/references/artifacts.md",
+            "skills/code-economy-auditor/references/report-template.md",
+            "skills/code-economy-auditor/references/workflow.md",
+            "references/code-economy.md",
             "references/workflow-overview.md",
             "references/sequence-grammar.md",
             "references/customization-guide.md",
@@ -215,6 +222,17 @@ class CleanInstallTest(unittest.TestCase):
         ):
             with self.subTest(relative=relative):
                 self.assertTrue((self.root / relative).is_file())
+
+    def test_installed_audit_helper_runs_outside_the_source_checkout(self):
+        helper = self.root / AUDIT_HELPER
+        self.assertEqual((REPO_ROOT / AUDIT_HELPER).read_bytes(), helper.read_bytes())
+        result = subprocess.run(
+            [sys.executable, "-B", str(helper), "--help"],
+            cwd=self.root, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        for command in ("start", "resume", "checkpoint", "finish"):
+            self.assertIn(command, result.stdout)
 
     def test_support_package_is_complete(self):
         for relative in source_package_files():
@@ -270,9 +288,22 @@ class InstallOptionsTest(unittest.TestCase):
             for relative in source_package_files():
                 self.assertTrue((root / relative).is_file(), relative)
             self.assertTrue((root / "skills" / "session-next" / DESCRIPTOR).is_file())
+            self.assertEqual((REPO_ROOT / SIMPLIFIER).read_bytes(), (root / STANDALONE_SIMPLIFIER).read_bytes())
+            self.assertEqual((REPO_ROOT / AUDIT_HELPER).read_bytes(), (root / AUDIT_HELPER).read_bytes())
             self.assertEqual(0, run_doctor(root).returncode)
             self.assertFalse((root / "agents").exists())
             self.assertFalse((root / "commands").exists())
+
+    def test_local_agent_does_not_replace_the_built_in_simplify_instructions(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            root = Path(workdir) / ".claude"
+            local = root / SIMPLIFIER
+            local.parent.mkdir(parents=True)
+            local.write_bytes(b"locally customized agent")
+            result = run_install(REPO_ROOT / "install.sh", Path(workdir))
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertEqual(b"locally customized agent", local.read_bytes())
+            self.assertEqual((REPO_ROOT / SIMPLIFIER).read_bytes(), (root / STANDALONE_SIMPLIFIER).read_bytes())
 
     def test_dry_run_writes_nothing(self):
         with tempfile.TemporaryDirectory() as workdir:

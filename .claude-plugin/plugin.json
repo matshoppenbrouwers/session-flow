@@ -1,7 +1,7 @@
 {
   "name": "session-flow",
-  "version": "3.5.0",
-  "description": "Session workflow orchestration for Claude Code. A 16-skill chain covering the full development lifecycle: project init, issue gatekeeping/triage, research-design, task-planning, agent-delegation, post-implementation, evidence-based verification, architecture updates, security & liability audit, work-root repair and reconciliation, and release. Work items are recorded in a versioned work root under a project namespace, and the one-line sequence (backlog) is generated from them, with add-task/groom/next driving the day-to-day flow. Requires Python 3.9+ on the host: the runtime that owns the work root is Python, and the plugin will not run without it. Features dependency-aware parallelization, collaborative brainstorming, falsification-based verification, and user gates at every critical decision.",
+  "version": "3.6.0",
+  "description": "Session workflow orchestration for Claude Code. 17 skills cover project setup, issue triage, collaborative research and design, task planning, parallel agent delegation, post-implementation review, verification, architecture updates, work-root repair and release. Run standalone audits for code economy or security and liability. A versioned work root stores each project's work items and generates the sequence (backlog). Requires Python 3.9+ on the host.",
   "author": {
     "name": "hoponthestack",
     "url": "https://github.com/matshoppenbrouwers"
@@ -27,6 +27,7 @@
     "post-implementation",
     "release-workflow",
     "code-review",
+    "code-economy",
     "verification",
     "brainstorming",
     "debugging",
@@ -48,6 +49,7 @@
     "./skills/session-release",
     "./skills/update-architecture",
     "./skills/security-liability-audit",
+    "./skills/code-economy-auditor",
     "./skills/session-debug",
     "./skills/session-repair"
   ],

@@ -2,8 +2,8 @@
 
 The release number lives in four places — `plugin.json`, both slots in
 `marketplace.json`, and `CITATION.cff` — and those four have drifted apart before.
-These checks defend their mutual agreement, that the agreed number is semver at the
-2.x major this release moves to, and that `CITATION.cff` carries a real release date
+These checks defend their mutual agreement, that the agreed number is semver at
+major 2 or later, and that `CITATION.cff` carries a real release date
 beside it. They also pin the two shipped descriptions to the true skill count and the
 Python runtime prerequisite, and pin `README.md` against a stale skill count anywhere
 in its body.
@@ -26,7 +26,7 @@ CITATION = REPO_ROOT / "CITATION.cff"
 README = REPO_ROOT / "README.md"
 
 MINIMUM_MAJOR = 2
-SHIPPED_SKILL_COUNT = 16
+SHIPPED_SKILL_COUNT = 17
 PYTHON_MINIMUM = "3.9"
 
 SEMVER_RE = re.compile(
@@ -171,6 +171,15 @@ class ShippedDescriptionTest(unittest.TestCase):
 
     def setUp(self):
         self.descriptions = shipped_descriptions()
+
+    def test_manifest_lists_each_shipped_skill_once(self):
+        skills = read_json(PLUGIN_MANIFEST)["skills"]
+        shipped = [f"./skills/{path.parent.name}" for path in REPO_ROOT.glob("skills/*/SKILL.md")]
+        self.assertEqual(SHIPPED_SKILL_COUNT, len(shipped))
+        self.assertCountEqual(shipped, skills)
+
+    def test_citation_states_the_shipped_skill_count(self):
+        self.assertEqual([SHIPPED_SKILL_COUNT], skill_counts(CITATION.read_text(encoding="utf-8")))
 
     def test_both_descriptions_state_the_shipped_skill_count(self):
         for where, description in self.descriptions.items():
