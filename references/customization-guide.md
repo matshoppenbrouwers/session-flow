@@ -72,8 +72,9 @@ in items, tasks and turns, and a path envelope, and stop only at named hard stop
 
 The runtime validates a goal policy and enforces its envelope and capacity; `policy` prints what is
 in force and what is spent. Change the `authority.revision` whenever you change the policy: a new
-revision renews the capacity. The full shape, the hard stops and the `/goal` condition are in
-[goal-mode.md](goal-mode.md).
+revision renews the capacity. To run one work item in goal mode instead, leave this file alone and
+pass `continuation` to `accept` for that item, as goal-mode.md describes under Per-item goal mode.
+The full shape, the hard stops and the `/goal` condition are in [goal-mode.md](goal-mode.md).
 
 ### Conventions and lessons format
 
