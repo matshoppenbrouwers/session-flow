@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.6.2 (2026-12-21)
+
+### Goal mode only for covered items
+
+- `policy --seq <item>` now reports `"autonomy": "goal"` only when a goal policy applies to that
+  item: the item's own acceptance policy, or a repository policy whose `scope.seq` covers it. An
+  item the repository policy does not cover reports `"autonomy": "guided"` and `"source": "none"`,
+  and `goal` and `covers` still show the repository policy, with `covers.covered` `false`.
+- Before, such an item reported `"autonomy": "goal"` with `covers.covered` `false` further down, so
+  a skill that read only `autonomy` would have run an uncovered item in goal mode. The runtime's
+  own checks on `claim` and on widening already treated these items as guided and are unchanged.
+- `policy` without `--seq` reports what it did before.
+
 ## 3.6.1 (2026-12-21)
 
 ### Goal mode per work item

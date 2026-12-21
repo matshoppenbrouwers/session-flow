@@ -527,6 +527,19 @@ class ItemGoalModeTest(GoalCase):
         self.assert_refused(self.claim("A3"), "missing-authority")  # outside the item's envelope, inside the repo's
         self.assertEqual("repo", self.call("policy")["result"]["source"])
 
+    def test_policy_reports_goal_only_for_an_item_a_goal_policy_covers(self) -> None:
+        self.set_policy(goal_policy())  # its scope names SEQ-701 only
+        other = self.capture_second_item()
+        uncovered = self.call("policy", "--seq", other)["result"]
+        self.assertEqual(("guided", "none"), (uncovered["autonomy"], uncovered["source"]))
+        self.assertEqual({"seq": other, "covered": False}, uncovered["covers"])
+        self.assertEqual(REVISION, uncovered["goal"]["authority"]["revision"])
+        covered = self.call("policy", "--seq", SEQ)["result"]
+        self.assertEqual(("goal", "repo"), (covered["autonomy"], covered["source"]))
+        self.assertTrue(self.accept(other, continuation=item_continuation(), at="2026-12-21T10:00:00Z")["ok"])
+        item = self.call("policy", "--seq", other)["result"]
+        self.assertEqual(("goal", "item"), (item["autonomy"], item["source"]))
+
     def test_a_widening_may_cite_the_item_policy_revision(self) -> None:
         self.assertTrue(self.accept(continuation=item_continuation())["ok"])
         revision = self.call("policy", "--seq", SEQ)["result"]["goal"]["authority"]["revision"]
