@@ -5,6 +5,9 @@ mode is validated wherever the runtime consults the policy (`policy`, `doctor`, 
 `revise` or `transition` that widens `allowed_paths`), and the runtime enforces the two bounds it
 can observe from the records: the path envelope and the item and task capacity.
 
+An item may also carry its own goal policy, set by the `continuation` field of `accept` and stored inside
+the acceptance (`ItemGoalModeTest`).
+
 Each test copies the continuation `capacity` scenario (SEQ-701, tasks A1 to A3, all accepted) and
 drives the real entrypoint.
 """
@@ -163,7 +166,7 @@ class GuidedModeTest(GoalCase):
 
     def test_doctor_reports_the_mode(self) -> None:
         report = self.call("doctor")["result"]["continuation"]
-        self.assertEqual({"autonomy": "guided", "valid": True, "error": None}, report)
+        self.assertEqual({"autonomy": "guided", "source": "none", "valid": True, "error": None}, report)
 
 
 class PolicyValidationTest(GoalCase):
@@ -234,7 +237,7 @@ class PolicyValidationTest(GoalCase):
                 self.refused(goal_policy(scope={"seq": [SEQ], "actions": ["implement", action]}), "scope.actions")
 
     def test_provenance_is_not_the_policy_authority(self) -> None:
-        for source in ("[auto]", "continuation-policy"):
+        for source in ("[auto]", "continuation-policy", "item-acceptance"):
             with self.subTest(source=source):
                 self.refused(goal_policy(authority={"source": source, "revision": REVISION}), "authority")
 
@@ -403,6 +406,141 @@ class CapacityTest(GoalCase):
         self.assertTrue(self.claim("A1")["ok"])
         self.assertTrue(self.claim("A2")["ok"])
         self.assertEqual(1, self.call("policy")["result"]["goal"]["spent"]["items"])
+
+
+ITEM_ENVELOPE = ["scripts/session_flow/**", "tests/goal/**"]
+NAMESPACE = "5a3d1c78-2e64-4b09-91f7-8c0d6e42a1b3"
+
+
+def item_continuation(**changes: Any) -> dict:
+    continuation: dict = {
+        "actions": ["implement", "verify"],
+        "capacity": {"tasks": 1, "turns": 30},
+        "envelope": ITEM_ENVELOPE,
+    }
+    continuation.update(changes)
+    return continuation
+
+
+class ItemGoalModeTest(GoalCase):
+    """An item's own goal policy comes from its acceptance and lasts as long as that acceptance applies."""
+
+    def accept(self, seq: str = SEQ, continuation: dict | None = None, at: str = "2026-12-21T09:00:00Z") -> dict:
+        payload: dict = {
+            "expect_revision": self.call("show", "--seq", seq)["result"]["metadata"]["revision"],
+            "actor": "user:mats",
+            "authority": {"source": "the user's own words", "revision": at},
+            "scope": ["implement", "verify"],
+            "decided_at": at,
+        }
+        if continuation is not None:
+            payload["continuation"] = continuation
+        return self.call("accept", "--seq", seq, payload=payload)
+
+    def source(self, seq: str = SEQ) -> str:
+        return self.call("policy", "--seq", seq)["result"]["source"]
+
+    def capture_second_item(self) -> str:
+        captured = self.call("capture", "--seq", "SEQ-702", "--namespace", NAMESPACE, payload={"scope": "A second item."})
+        self.assertTrue(captured["ok"], captured)
+        self.assertTrue(self.accept("SEQ-702")["ok"])
+        return "SEQ-702"
+
+    def test_a_malformed_continuation_is_refused_and_writes_nothing(self) -> None:
+        before = self.metadata()
+        for continuation, field in (
+            (item_continuation(actions=["push"]), "actions"),
+            (item_continuation(autonomy="goal"), "autonomy"),
+            ({"actions": ["implement"], "capacity": {"turns": 30}, "envelope": ITEM_ENVELOPE}, "capacity"),
+        ):
+            with self.subTest(field=field):
+                self.assert_refused(self.accept(continuation=continuation), "invalid-policy", field)
+        self.assertEqual(before, self.metadata())
+
+    def test_a_claim_on_the_item_enforces_its_envelope(self) -> None:
+        self.assertTrue(self.accept(continuation=item_continuation())["ok"])
+        answer = self.claim("A1", ["scripts/session_flow/views.py", "docs/outside.md"])
+        self.assert_refused(answer, "missing-authority")
+        self.assertEqual("outside-envelope", answer["error"]["detail"]["stop"])
+        self.assertIn("re-accepting the item", answer["error"]["message"])
+        self.assertTrue(self.claim("A1", ["scripts/session_flow/views.py"])["ok"])
+        stamp = self.metadata("A1")["claim"]["policy"]
+        self.assertEqual({"autonomy": "goal", "source": "item-acceptance"}, {k: stamp[k] for k in ("autonomy", "source")})
+
+    def test_a_claim_on_the_item_enforces_its_task_capacity(self) -> None:
+        self.assertTrue(self.accept(continuation=item_continuation())["ok"])
+        self.assertTrue(self.claim("A1", ["scripts/session_flow/views.py"])["ok"])
+        answer = self.claim("A2", ["scripts/session_flow/store.py"])
+        self.assert_refused(answer, "missing-authority")
+        self.assertEqual("capacity-exhausted", answer["error"]["detail"]["stop"])
+        goal = self.call("policy", "--seq", SEQ)["result"]["goal"]
+        self.assertEqual({"items": 1, "tasks": 1}, goal["spent"])
+
+    def test_a_reacceptance_starts_a_new_capacity_count(self) -> None:
+        self.assertTrue(self.accept(continuation=item_continuation())["ok"])
+        self.assertTrue(self.claim("A1", ["scripts/session_flow/views.py"])["ok"])
+        self.assertTrue(self.accept(continuation=item_continuation(), at="2026-12-21T10:00:00Z")["ok"])
+        self.assertTrue(self.claim("A2", ["scripts/session_flow/store.py"])["ok"])
+
+    def test_another_item_without_a_policy_stays_guided(self) -> None:
+        self.assertTrue(self.accept(continuation=item_continuation())["ok"])
+        other = self.capture_second_item()
+        self.assertEqual("none", self.source(other))
+        claimed = self.call(
+            "claim",
+            "--seq",
+            other,
+            payload={
+                "coordinator": "session-delegation",
+                "actor": "agent:SEQ-702",
+                "seq": other,
+                "expect_revision": self.call("show", "--seq", other)["result"]["metadata"]["revision"],
+                "allowed_paths": ["docs/outside.md"],
+            },
+        )
+        self.assertTrue(claimed["ok"], claimed)
+        self.assertNotIn("policy", self.call("show", "--seq", other)["result"]["metadata"]["claim"])
+
+    def test_a_scope_change_ends_the_item_policy(self) -> None:
+        self.assertTrue(self.accept(continuation=item_continuation())["ok"])
+        self.assertEqual("item", self.source())
+        item = self.metadata()
+        revised = self.call("revise", "--seq", SEQ, payload={"expect_revision": item["revision"], "scope": "A different scope."})
+        self.assertTrue(revised["ok"], revised)
+        self.assertEqual("none", self.source())
+        self.assertTrue(self.claim("A1", ["docs/outside.md"])["ok"])
+
+    def test_reaccepting_without_a_continuation_turns_goal_mode_off(self) -> None:
+        self.assertTrue(self.accept(continuation=item_continuation())["ok"])
+        self.assertEqual("item", self.source())
+        self.assertTrue(self.accept(at="2026-12-21T10:00:00Z")["ok"])
+        self.assertEqual("none", self.source())
+        self.assertNotIn("continuation", self.metadata()["acceptance"])
+
+    def test_the_item_policy_wins_over_the_repository_policy(self) -> None:
+        self.set_policy(goal_policy(capacity={"tasks": 2, "turns": 30}, envelope=WIDE_ENVELOPE))
+        self.assertEqual("repo", self.source())
+        self.assertTrue(self.accept(continuation=item_continuation())["ok"])
+        answer = self.call("policy", "--seq", SEQ)["result"]
+        self.assertEqual("item", answer["source"])
+        self.assertEqual(1, answer["goal"]["capacity"]["tasks"])
+        self.assert_refused(self.claim("A3"), "missing-authority")  # outside the item's envelope, inside the repo's
+        self.assertEqual("repo", self.call("policy")["result"]["source"])
+
+    def test_a_widening_may_cite_the_item_policy_revision(self) -> None:
+        self.assertTrue(self.accept(continuation=item_continuation())["ok"])
+        revision = self.call("policy", "--seq", SEQ)["result"]["goal"]["authority"]["revision"]
+        paths = self.metadata("A2")["allowed_paths"] + ["tests/goal/fixture.json"]
+        self.assertTrue(self.widen("A2", paths, self.policy_citation(revision))["ok"])
+        outside = paths + ["docs/outside.md"]
+        self.assert_refused(self.widen("A2", outside, self.policy_citation(revision)), "missing-authority")
+
+    def test_a_hand_edited_bad_continuation_is_refused_on_read(self) -> None:
+        self.assertTrue(self.accept(continuation=item_continuation())["ok"])
+        intent = self.project / "_devdocs" / "work" / "seq-701" / "intent.md"
+        text = intent.read_text(encoding="utf-8")
+        intent.write_text(text.replace('"actions": [\n        "implement",\n        "verify"\n      ]', '"actions": "push"'), encoding="utf-8")
+        self.assert_refused(self.call("policy", "--seq", SEQ), "invalid-policy", "actions")
 
 
 class DecisionsStayWithTheUserTest(GoalCase):

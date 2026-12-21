@@ -9,7 +9,7 @@ Execute this sequential workflow after completing a major feature or plan implem
 
 Open with one sentence saying what you are about to do and what it will produce.
 
-When the `continuation` policy in `.session-flow.json` sets `"autonomy": "goal"`, read `references/goal-mode.md` and apply it; otherwise nothing here changes.
+When `policy --seq <item>` reports `"autonomy": "goal"` (set by the item's acceptance or by the `continuation` policy in `.session-flow.json`), read `references/goal-mode.md` and apply it; otherwise nothing here changes.
 
 ## Workflow Configuration
 

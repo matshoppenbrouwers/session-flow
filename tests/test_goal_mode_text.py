@@ -21,10 +21,12 @@ REFERENCE = REPO_ROOT / "references" / "goal-mode.md"
 SKILLS = REPO_ROOT / "skills"
 INSTALLER = REPO_ROOT / "install.sh"
 POINTER = (
-    'When the `continuation` policy in `.session-flow.json` sets `"autonomy": "goal"`, read '
-    "`references/goal-mode.md` and apply it; otherwise nothing here changes."
+    'When `policy --seq <item>` reports `"autonomy": "goal"` (set by the item\'s acceptance or by the '
+    "`continuation` policy in `.session-flow.json`), read `references/goal-mode.md` and apply it; "
+    "otherwise nothing here changes."
 )
 POINTED = ("session-delegation", "session-next", "session-verify", "session-post-implementation")
+ACCEPTING = "session-research-design"  # asks for acceptance, so it offers goal mode and names its section
 STOP_HEADER = "Hard stop"
 
 if str(SCRIPTS_ROOT) not in sys.path:
@@ -80,8 +82,14 @@ class PointerTest(unittest.TestCase):
             if path.parent.name in POINTED:
                 continue
             with self.subTest(skill=path.parent.name):
-                self.assertNotIn("goal-mode", read(path))
+                if path.parent.name != ACCEPTING:
+                    self.assertNotIn("goal-mode", read(path))
                 self.assertNotIn('"autonomy"', read(path))
+
+    def test_the_accepting_skill_offers_the_per_item_section_once(self) -> None:
+        text = read(SKILLS / ACCEPTING / "SKILL.md")
+        self.assertEqual(1, text.count("references/goal-mode.md"))
+        self.assertIn('"Per-item goal mode"', text)
 
     def test_skills_do_not_duplicate_the_goal_logic(self) -> None:
         for name in POINTED:
@@ -103,7 +111,7 @@ class GuidedDefaultTest(unittest.TestCase):
 
     def test_guided_is_the_default_and_unchanged(self) -> None:
         self.assertIn("`guided` (the default when absent)", self.text)
-        self.assertIn("Without that setting the run is guided", self.text)
+        self.assertIn("Without either the run is guided", self.text)
         self.assertIn("nothing here applies", self.text)
         self.assertEqual(policy.AUTONOMY_GUIDED, "guided")
 

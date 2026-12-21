@@ -1,8 +1,7 @@
 # Goal mode
 
 How a coordinator carries accepted work to a verified result without returning to the user between
-steps, and where it still stops. Read this file only when the `continuation` policy in
-`.session-flow.json` sets `"autonomy": "goal"`. Without that setting the run is guided: every skill
+steps, and where it still stops. Read this file only when goal mode is set for the work: `policy --seq <item>` reports `"autonomy": "goal"`, because the item's acceptance carries a `continuation` ("Per-item goal mode" below) or the `continuation` policy in `.session-flow.json` sets `"autonomy": "goal"`. Without either the run is guided: every skill
 behaves as its own text says, and nothing here applies.
 
 Goal mode changes when the coordinator asks the user. It does not change what the runtime allows,
@@ -50,6 +49,44 @@ stop. The runtime refuses, among others, an unknown `autonomy`, a missing `scope
 `deploy` or `accept`, and an envelope entry that is absolute, escapes the project root, names the
 whole project or a wildcard pattern, or covers `.git`, `.github`, `.claude`, `.codex`,
 `.session-flow.json`, `CLAUDE.md`, `AGENTS.md`, the work root or the sequence view.
+
+## Per-item goal mode
+
+Goal mode can be set for one work item, when the user accepts it, instead of for the whole
+repository. The `accept` payload takes an optional `continuation`: the policy above without
+`autonomy`, `authority` and `scope.seq`, with `actions` at the top level.
+
+```json
+{"expect_revision": 5, "actor": "<who decided>",
+ "authority": {"source": "<the user's approval>", "revision": "<timestamp>"},
+ "scope": ["implement", "verify"],
+ "continuation": {
+   "actions": ["implement", "test", "refine", "verify", "commit"],
+   "capacity": {"tasks": 8, "turns": 40},
+   "envelope": ["src/feature/**", "tests/feature/**"]
+ }}
+```
+
+`capacity`, `envelope`, `stop_conditions` (default none) and `hard_stops` mean what they mean in the
+repository policy, and the same validators refuse a malformed one as `invalid-policy` before
+anything is written. Any other key is refused.
+
+- **Precedence.** For that item, its own `continuation` wins over the repository policy. Other
+  items keep the repository policy, or guided mode when there is none.
+- **Lifetime.** The `continuation` is stored inside the acceptance, so it applies only while the
+  acceptance names the item's current scope. A scope change ends it with the acceptance, and so does
+  `deferred` or `cancelled`. A same-meaning decision keeps both.
+- **Capacity.** Each acceptance starts its own count: claims are stamped with the item and the
+  acceptance time, and re-accepting renews the capacity.
+- **Turning it off.** Re-accept without `continuation`.
+- **Authority.** Only the user's own words set it. The runtime reports the claim stamp's source as
+  `item-acceptance`, and, like `continuation-policy`, it is never authority for an acceptance, a
+  same-meaning decision or a takeover.
+
+Claims, widening corrections and `policy --seq` use it as the repository policy is used; a widening
+correction cites source `continuation-policy` with the `revision` that `policy --seq <item>` reports
+(`<item>@<accepted_at>`). `policy` reports `"source"`: `item`, `repo` or `none`. `doctor` checks the
+repository policy only, so find an item's goal mode with `policy --seq <item>`.
 
 ### What the runtime enforces
 

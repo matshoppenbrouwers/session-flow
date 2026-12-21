@@ -1309,7 +1309,8 @@ def revise(request: Request) -> ResultObject:
     }
 
 
-ACCEPT_KEYS = REVISION_KEYS | frozenset({"authority", "scope", "decided_at", "lifecycle"})
+CONTINUATION_FIELD = "continuation"
+ACCEPT_KEYS = REVISION_KEYS | frozenset({"authority", "scope", "decided_at", "lifecycle", CONTINUATION_FIELD})
 ALLOWED_PATHS_FIELD = "allowed_paths"
 GLOB_SUFFIX = "/**"
 TAKEOVER_FIELD = "takeover_claim"
@@ -1339,22 +1340,32 @@ def scopes_overlap(one: str, other: str) -> bool:
 
 
 def accept(request: Request) -> ResultObject:
-    """Bind the current fingerprint to a decision actor and a trusted authority."""
+    """Bind the current fingerprint to a decision actor and a trusted authority.
+
+    An optional `continuation` sets goal mode for this item. It is stored inside the acceptance, so it
+    applies only while this acceptance does, and re-accepting without it turns goal mode off.
+    """
+    from session_flow import policy
+
     path, current, payload = load_for_mutation(request, "accept", ACCEPT_KEYS)
     provenance = require_authority(payload, "accept")
+    continuation = payload.get(CONTINUATION_FIELD)
     fingerprint = scope_fingerprint(current)
     previous = acceptance_of(current)
     metadata = dict(current["metadata"])
     metadata["lifecycle"] = check_lifecycle_change(
         lifecycle_of(current), payload.get("lifecycle", LIFECYCLE_ACCEPTED), payload.get("correction")
     )
-    metadata[ACCEPTANCE_KEY] = {
+    acceptance: JSONObject = {
         "fingerprint": fingerprint,
         "actor": provenance["actor"],
         "authority": provenance["authority"],
         "scope": provenance["scope"],
         "accepted_at": provenance["at"],
     }
+    if continuation is not None:
+        acceptance[CONTINUATION_FIELD] = policy.checked_item_continuation(request, continuation)
+    metadata[ACCEPTANCE_KEY] = acceptance
     record_scope_check(
         metadata,
         ACCEPTED_CHECK,

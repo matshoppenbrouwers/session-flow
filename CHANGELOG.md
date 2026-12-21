@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.6.1 (2026-12-21)
+
+### Goal mode per work item
+
+- You can now set goal mode for one work item, when you accept it, instead of only for the
+  whole repository. `accept` takes an optional `continuation`: the actions the run may take,
+  its capacity (tasks and turns) and the paths it may touch. The runtime validates it with the
+  same rules as the repository policy and refuses a malformed one before writing anything.
+- The setting is stored inside the acceptance, so it ends with it: a scope change, a deferral or a
+  cancellation drops it, and accepting again without `continuation` turns goal mode off. For that
+  item it wins over the repository policy; every other item stays as it was. Each acceptance
+  counts its own capacity.
+- `policy --seq <item>` reports whether goal mode comes from the item, the repository or neither
+  (`source`), and the four skills that read goal mode now check that command instead of the
+  repository file. `/session-research-design` offers goal mode when it asks for acceptance.
+- Before, goal mode could only be set by editing `.session-flow.json`, for every item at once.
+  The repository policy still works, and guided mode, the default, is unchanged.
+- Limits: `doctor` still checks the repository policy only, so find an item's setting with
+  `policy --seq`. The item's `continuation` cannot name `autonomy`, `authority` or `scope.seq`:
+  the acceptance is its authority and the item is its scope.
+
 ## 3.6.0 (2026-12-21)
 
 ### Code economy

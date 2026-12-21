@@ -89,6 +89,6 @@ ERROR_CODES = {
     UnsupportedRuntimeError.code: "the interpreter is older than the supported floor",
     InvalidRequestError.code: "the request itself is malformed: unknown option, unreadable input file",
     AllocationUnavailableError.code: "the identity registry the namespace allocates through cannot be read or written",
-    InvalidPolicyError.code: "the continuation policy names an unknown autonomy, or is not a complete, well-formed goal policy",
+    InvalidPolicyError.code: "the continuation policy names an unknown autonomy, or it or an item's accepted continuation is not a complete, well-formed goal policy",
     SessionFlowError.code: "unexpected failure; the diagnostic on stderr carries the traceback",
 }

@@ -329,6 +329,8 @@ python3 -B "$ENTRYPOINT" --project-root "$PROJECT_ROOT" accept --seq SEQ-042 --i
 
    The `scope` is a list of strings naming which actions the decision covers; a bare string is refused. Investigate, implement, create PR, merge, deploy, and external posting stay separate: an acceptance that says "implement and verify" authorizes neither a merge nor a deployment.
 
+   Also ask whether the user wants this item carried to a verified result without check-ins. If so, propose `actions`, `capacity` (`tasks` and `turns`) and an `envelope` of paths, derived from the spec and plan, and add them to this payload as `continuation` only with the values the user approves in their own words. Never infer it, and leave it out when they decline: the item then stays guided. The shape and its limits are in `references/goal-mode.md`, "Per-item goal mode".
+
 5. Suggest: "SEQ-042 is designed and accepted. Run `/session-task-planning` for SEQ-042 to break it into task records" -- or, for a small item that stayed compact, "/session-next will pick it up."
 
 ## File Naming

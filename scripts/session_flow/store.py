@@ -1711,7 +1711,7 @@ def claim_change(
     concurrent claims, not that the claiming agent writes only where it said it would:
     a claim whose paths are accepted here is not a guarantee of containment.
     """
-    goal = policy.goal_policy(request)  # a malformed policy is refused before the claim is judged
+    goal = policy.goal_policy(request, target["seq"])  # a malformed policy is refused before the claim is judged
     actor = claimed_actor(payload)
     held = current["metadata"].get(CLAIM_FIELD)
     takeover = takeover_authority(payload)
