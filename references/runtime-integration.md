@@ -193,9 +193,9 @@ hand.
 | `show` | Return one record's identity, metadata, scope, `body`, `fingerprint`, `acceptance` and `evidence`. |
 | `capture` | Create a work item in `captured`. |
 | `revise` | Change a record under an expected revision. A `same_meaning` decision in the payload records both fingerprints. |
-| `accept` | Bind an acceptance record to the current fingerprint and authority. |
+| `accept` | Bind an acceptance record to the current fingerprint and authority. An optional `continuation` sets goal mode for this item (see Goal mode). |
 | `select` | Return one candidate and its eligibility reasons. It never starts execution. |
-| `policy` | Report the `continuation` policy's autonomy and, in goal mode, the validated policy, the capacity spent and remaining, and with `--seq` whether the policy covers that item. Never mutates. |
+| `policy` | Report the autonomy in force, its `source` (`item`, `repo` or `none`) and, in goal mode, the validated policy, the capacity spent and remaining, and with `--seq` whether the policy covers that item; with `--seq`, that item's own acceptance policy comes first. Never mutates. |
 | `claim` | Record a bounded assignment and move an `accepted` record to `active`. It does not run or schedule that assignment. |
 | `record-result` | Record a scoped result. On a task, `passed` closes it and `blocked` blocks it. |
 | `transition` | Apply a lifecycle transition. |
@@ -304,6 +304,19 @@ runtime itself does.
   the policy does not cover the record. Narrowing needs nothing.
 - `continuation-policy` is never the authority of an `accept`, a same-meaning decision or a
   `takeover_claim`: each is refused as `missing-authority`.
+- **Per item.** `accept` takes an optional `continuation`: `actions` (from `implement`, `test`,
+  `refine`, `verify`, `commit`), `capacity`, `envelope`, and optionally `stop_conditions` (default
+  none) and `hard_stops`, validated as the repository policy is and refused as `invalid-policy`
+  before anything is written; any other key is refused. It is stored inside the acceptance, so it
+  applies only while the acceptance names the item's current scope; re-accepting without it, a
+  scope change, `deferred` and `cancelled` all end it, and a same-meaning decision keeps it. For
+  that item `claim`, a widening and `policy --seq` use it instead of the repository policy, which
+  every other item keeps. Its authority is `{"source": "item-acceptance", "revision":
+  "<SEQ>@<accepted_at>"}`, so each acceptance counts its own capacity, and a widening cites source
+  `continuation-policy` with that revision. A malformed stored value (only a hand edit makes one)
+  is refused as `invalid-policy` when a claim or widening reads it.
+- `policy` and `doctor` report `source`: `item` (only `policy --seq`), `repo` or `none`. `doctor`
+  checks the repository policy only.
 
 Under a scope that names its items, records of other items keep guided behaviour, so a second
 session on the work root is not bound by the run's envelope or capacity; the coordinator checks
@@ -551,7 +564,7 @@ clones can allocate the same `SEQ`.
 | `unsupported-runtime` | The interpreter is older than the supported floor. |
 | `invalid-request` | The request itself is malformed: an argument error (exit code 2), an unreadable input file, or an edit to a field only another command writes. |
 | `allocation-unavailable` | The identity registry the namespace allocates through cannot be read or written. No identity was taken. |
-| `invalid-policy` | The `continuation` policy names an unknown `autonomy`, or is a goal policy that is incomplete or malformed. The message names the field and the fix. |
+| `invalid-policy` | The `continuation` policy names an unknown `autonomy`, or it or an item's accepted `continuation` is incomplete or malformed. The message names the field and the fix. |
 | `internal` | Unexpected failure; the diagnostic on stderr carries the traceback. |
 
 Every rejection happens before any file is written. A failed commit is not a rejection: it is a
@@ -571,7 +584,7 @@ text, which is written for a person and may be reworded.
   body note, and records whose stored assignment is invalid), and `limitations`.
 - `commands` — per family, its handler and whether it is available.
 - `errors` — the code-to-description map above.
-- `continuation` — `autonomy`, `valid` and `error`: whether the `continuation` policy is in a mode the
+- `continuation` — `autonomy`, `source`, `valid` and `error`: whether the `continuation` policy is in a mode the
   runtime knows and, in goal mode, well formed. `doctor` reports a malformed policy here and never
   fails on it.
 

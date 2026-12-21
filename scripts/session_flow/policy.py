@@ -7,6 +7,11 @@ policy and enforces the two bounds it can observe from the records: the path env
 `allowed_paths` may be widened without the user, and the item and task capacity of the run. Turns
 cannot be observed here; they bound the run through the generated `/goal` condition instead.
 
+A work item may carry its own goal policy, set at acceptance: the `continuation` field of the
+`accept` payload is stored inside the acceptance object. It lives and dies with that acceptance, so
+it applies only while the acceptance names the item's current scope, and it wins over the
+repository's policy for that item.
+
 The policy authorizes work. It never authorizes an acceptance, a same-meaning decision, a takeover
 or a delivery: those stay with the user, and `records.require_authority` refuses the policy as
 their source.
@@ -53,6 +58,9 @@ AUTONOMY_GUIDED = "guided"
 AUTONOMY_GOAL = "goal"
 AUTONOMY_VALUES = (AUTONOMY_GUIDED, AUTONOMY_GOAL)
 POLICY_AUTHORITY_SOURCE = records.POLICY_AUTHORITY_SOURCE
+ITEM_AUTHORITY_SOURCE = "item-acceptance"
+ITEM_KEYS = frozenset({"actions", "capacity", "envelope", "stop_conditions", "hard_stops"})
+SOURCE_ITEM, SOURCE_REPO, SOURCE_NONE = "item", "repo", "none"
 SCOPE_ALL_ACCEPTED = "accepted"
 GOAL_ACTIONS = ("implement", "test", "refine", "verify", "commit")
 USER_ACTIONS = ("accept", "push", "merge", "deploy", "publish", "tag", "release", "announce", "rollback")
@@ -81,6 +89,7 @@ ALLOWED_PATHS_FIELD = records.ALLOWED_PATHS_FIELD
 CLAIM_FIELD = "claim"
 CLAIM_POLICY_FIELD = "policy"
 FIX = "edit the `continuation` policy in .session-flow.json"
+ITEM_FIX = "re-accept the item with a corrected `continuation`"
 
 
 normalized_path = records.normalized_scope
@@ -123,7 +132,7 @@ def checked_authority(policy: JSONObject) -> dict[str, str]:
     if not (isinstance(revision, str) and revision.strip()):
         raise refuse("authority", "`authority.revision` must be a non-empty string, such as a timestamp")
     lowered = source.strip().lower()
-    if lowered in records.PROVENANCE_SOURCES or lowered == POLICY_AUTHORITY_SOURCE:
+    if lowered in records.PROVENANCE_SOURCES or lowered in (POLICY_AUTHORITY_SOURCE, ITEM_AUTHORITY_SOURCE):
         raise refuse(
             "authority",
             f"`authority.source` is `{source}`, which is provenance rather than a person or a standing "
@@ -147,24 +156,24 @@ def checked_seq(value: JSONValue) -> str | list[str]:
         raise refuse("scope.seq", f"`scope.seq` holds an entry that is not an identity ({error})") from error
 
 
-def checked_actions(value: JSONValue) -> list[str]:
+def checked_actions(value: JSONValue, field: str = "scope.actions") -> list[str]:
     if not isinstance(value, list) or not value or any(not isinstance(entry, str) for entry in value):
         raise refuse(
-            "scope.actions",
-            f"`scope.actions` must list the actions the run may take, from {', '.join(GOAL_ACTIONS)}",
+            field,
+            f"`{field}` must list the actions the run may take, from {', '.join(GOAL_ACTIONS)}",
         )
     for action in value:
         if action in USER_ACTIONS:
             raise refuse(
-                "scope.actions",
-                f"`scope.actions` names `{action}`, which goal mode never performs: it stays the user's "
+                field,
+                f"`{field}` names `{action}`, which goal mode never performs: it stays the user's "
                 f"own decision. Remove it; the run may take only {', '.join(GOAL_ACTIONS)}",
                 action=action,
             )
         if action not in GOAL_ACTIONS:
             raise refuse(
-                "scope.actions",
-                f"`scope.actions` names `{action}`, which is not a goal-mode action; use only "
+                field,
+                f"`{field}` names `{action}`, which is not a goal-mode action; use only "
                 f"{', '.join(GOAL_ACTIONS)}",
                 action=action,
             )
@@ -290,8 +299,8 @@ def checked_hard_stops(policy: JSONObject) -> list[str]:
     return list(dict.fromkeys(list(HARD_STOPS) + [entry.strip() for entry in names]))
 
 
-def goal_policy(request: Request) -> GoalPolicy | None:
-    """The validated goal policy, or None in guided mode. A malformed goal policy is refused."""
+def repo_goal_policy(request: Request) -> GoalPolicy | None:
+    """The repository policy in goal mode, validated, or None in guided mode."""
     policy = configured_policy(request)
     if autonomy_of(policy) != AUTONOMY_GOAL or not isinstance(policy, dict):
         return None
@@ -312,6 +321,87 @@ def goal_policy(request: Request) -> GoalPolicy | None:
         "hard_stops": checked_hard_stops(policy),
         "repair_attempts": REPAIR_ATTEMPTS,
     }
+
+
+def checked_item_body(request: Request, value: JSONValue) -> JSONObject:
+    """An item's `continuation` as the goal policy's own validators read it, or an `invalid-policy` refusal."""
+    try:
+        if not isinstance(value, dict):
+            raise refuse("continuation", "`continuation` must be an object with `actions`, `capacity` and `envelope`")
+        unknown = sorted(str(key) for key in value if key not in ITEM_KEYS)
+        if unknown:
+            raise refuse(
+                unknown[0],
+                f"`continuation` names {', '.join(unknown)}, which an item's goal mode does not define "
+                f"(it takes {', '.join(sorted(ITEM_KEYS))}); a misspelt key would silently drop a constraint",
+                unknown=unknown,
+            )
+        body: JSONObject = {"stop_conditions": [], **value}
+        return {
+            "actions": checked_actions(body.get("actions"), "actions"),
+            "capacity": checked_capacity(body),
+            "envelope": checked_envelope(request, body),
+            "stop_conditions": checked_stop_conditions(body),
+            "hard_stops": checked_hard_stops(body),
+        }
+    except InvalidPolicyError as error:
+        message = str(error).replace("the continuation policy's", "the accepted `continuation`'s", 1)
+        raise InvalidPolicyError(message.removesuffix(FIX) + ITEM_FIX, **error.detail) from error
+
+
+def checked_item_continuation(request: Request, value: JSONValue) -> JSONObject:
+    """Validate an `accept` payload's `continuation`; `accept` stores the value as given."""
+    checked_item_body(request, value)
+    return cast("JSONObject", value)  # checked_item_body refused anything that is not an object
+
+
+def item_goal_policy(request: Request, seq: str) -> GoalPolicy | None:
+    """The goal policy this item's own acceptance carries, or None.
+
+    It exists only while the acceptance names the item's current scope. Its revision names the
+    item and the acceptance, so each re-acceptance starts a new count and no other item shares it.
+    """
+    path = Path(request["work_root"]) / records.item_directory(seq) / records.INTENT_FILE
+    if not path.is_file():
+        return None
+    record = records.read_record(path)
+    acceptance = records.acceptance_of(record)
+    if acceptance is None or acceptance.get("continuation") is None:
+        return None
+    if not records.acceptance_status(record)["applies"]:
+        return None
+    body = checked_item_body(request, acceptance["continuation"])
+    return {
+        "authority": {"source": ITEM_AUTHORITY_SOURCE, "revision": f"{seq}@{acceptance.get('accepted_at')}"},
+        "scope": {"seq": [seq], "actions": cast("list[str]", body["actions"])},
+        "capacity": cast("dict[str, int | None]", body["capacity"]),
+        "envelope": cast("list[str]", body["envelope"]),
+        "stop_conditions": cast("list[str]", body["stop_conditions"]),
+        "hard_stops": cast("list[str]", body["hard_stops"]),
+        "repair_attempts": REPAIR_ATTEMPTS,
+    }
+
+
+def goal_policy(request: Request, seq: str | None = None) -> GoalPolicy | None:
+    """The goal policy in force, or None in guided mode. A malformed goal policy is refused.
+
+    With `seq`, the item's own acceptance policy wins over the repository's.
+    """
+    item = item_goal_policy(request, seq) if seq else None
+    return item if item is not None else repo_goal_policy(request)
+
+
+def source_of(goal: GoalPolicy | None) -> str:
+    if goal is None:
+        return SOURCE_NONE
+    return SOURCE_ITEM if goal["authority"]["source"] == ITEM_AUTHORITY_SOURCE else SOURCE_REPO
+
+
+def owner_edit(goal: GoalPolicy, renew: bool = False) -> str:
+    """How the user changes the bound that stopped a run."""
+    if source_of(goal) == SOURCE_ITEM:
+        return "re-accepting the item with a new `continuation`"
+    return "editing the policy and giving it a new `authority.revision`" if renew else "editing the policy"
 
 
 def covers(request: Request, goal: GoalPolicy, seq: str) -> bool:
@@ -390,8 +480,7 @@ def check_capacity(request: Request, goal: GoalPolicy, target: Identity) -> None
     raise MissingAuthorityError(
         f"{name} cannot be claimed under the continuation policy: its capacity is spent ({over} "
         f"claimed under revision {goal['authority']['revision']}). This is the `{CAPACITY_STOP}` stop: "
-        "report the run and the next candidate. The user renews capacity by editing the policy and "
-        "giving it a new `authority.revision`",
+        f"report the run and the next candidate. The user renews capacity by {owner_edit(goal, renew=True)}",
         stop=CAPACITY_STOP,
         spent={"items": used["items"], "tasks": used["tasks"]},
         capacity=capacity,
@@ -426,7 +515,7 @@ def check_claim(request: Request, goal: GoalPolicy | None, current: Record, targ
         raise MissingAuthorityError(
             f"{name} cannot be claimed under the continuation policy: {', '.join(outside)} in the claim or "
             f"in the record's `allowed_paths` lies outside the policy's envelope. This is the `{ENVELOPE_STOP}` "
-            "hard stop: report the paths. Only the user extends the envelope, by editing the policy",
+            f"hard stop: report the paths. Only the user extends the envelope, by {owner_edit(goal)}",
             stop=ENVELOPE_STOP,
             paths=outside,
         )
@@ -471,7 +560,7 @@ def check_policy_widening(request: Request, goal: GoalPolicy | None, name: str, 
     if outside:
         raise MissingAuthorityError(
             f"widening {name} to {', '.join(outside)} leaves the continuation policy's envelope. This is "
-            f"the `{ENVELOPE_STOP}` hard stop: report the paths. Only the user extends the envelope, by editing the policy",
+            f"the `{ENVELOPE_STOP}` hard stop: report the paths. Only the user extends the envelope, by {owner_edit(goal)}",
             stop=ENVELOPE_STOP,
             paths=outside,
         )
@@ -490,9 +579,9 @@ def check_widening(request: Request, current: Record, updated: RecordContent, co
     citing = cites_policy(correction)
     if not added and not citing:
         return
-    goal = goal_policy(request)
-    name = records.record_name(current["identity"])
     seq = current["identity"]["seq"]
+    goal = goal_policy(request, seq)
+    name = records.record_name(current["identity"])
     if citing:
         # `cites_policy` returned True, so the correction is an object
         return check_policy_widening(request, goal, name, seq, added, cast("JSONObject", correction))
@@ -510,10 +599,20 @@ def check_widening(request: Request, current: Record, updated: RecordContent, co
 
 
 def report(request: Request) -> ResultObject:
-    """The `policy` command: the mode in force, the validated goal policy, and what is spent."""
+    """The `policy` command: the mode in force, where it came from, the goal policy, and what is spent.
+
+    With `--seq`, an item's own acceptance policy is reported in preference to the repository's.
+    """
     stored = configured_policy(request)
-    goal = goal_policy(request)
-    answer: ResultObject = {"autonomy": autonomy_of(stored), "policy": stored, "goal": None, "covers": None}
+    seq = records.parse_item_id(request["seq"]) if request.get("seq") else None
+    goal = goal_policy(request, seq)
+    answer: ResultObject = {
+        "autonomy": AUTONOMY_GOAL if goal else autonomy_of(stored),
+        "source": source_of(goal),
+        "policy": stored,
+        "goal": None,
+        "covers": None,
+    }
     if goal is None:
         return answer
     used = spent(request, goal)
@@ -522,18 +621,17 @@ def report(request: Request) -> ResultObject:
         "spent": {"items": used["items"], "tasks": used["tasks"]},
         "remaining": remaining(goal, used),
     }
-    if request.get("seq"):
-        seq = records.parse_item_id(request["seq"])
+    if seq:
         answer["covers"] = {"seq": seq, "covered": covers(request, goal, seq)}
     return answer
 
 
 def doctor_report(request: Request) -> ResultObject:
-    """What `doctor` says about the policy. It reports a malformed policy and never raises for it."""
+    """What `doctor` says about the repository policy. It reports a malformed one and never raises for it."""
     stored = configured_policy(request)
     raw = stored.get(AUTONOMY_KEY, AUTONOMY_GUIDED) if isinstance(stored, dict) else AUTONOMY_GUIDED
     try:
-        goal_policy(request)
+        goal = goal_policy(request)
     except SessionFlowError as error:
-        return {"autonomy": raw, "valid": False, "error": error.as_error()}
-    return {"autonomy": raw, "valid": True, "error": None}
+        return {"autonomy": raw, "source": SOURCE_REPO, "valid": False, "error": error.as_error()}
+    return {"autonomy": raw, "source": source_of(goal), "valid": True, "error": None}
