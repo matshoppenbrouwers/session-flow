@@ -16,6 +16,17 @@ from pathlib import Path
 from typing import TypedDict, cast
 
 
+KINDS = ("changed", "retained")
+FIELDS = ("evidence", "comparison", "check")
+
+
+class Decision(TypedDict):
+    decision: str
+    evidence: str
+    comparison: str
+    check: str
+
+
 class Batch(TypedDict):
     files: dict[str, str]
     evidence: str
@@ -29,6 +40,8 @@ class State(TypedDict):
     inventory: list[str]
     omitted: list[str]
     baseline: dict[str, str]
+    areas: dict[str, dict[str, Decision | None]]
+    plan: str
     batches: list[Batch]
     combined: str
     patch: str
@@ -90,8 +103,15 @@ def snapshot(root: Path, paths: list[str], name: str) -> State:
     return State(
         root=str(root), head=head, paths=paths, name=name,
         inventory=sorted(selected.intersection(baseline)), omitted=sorted(set(names) - baseline.keys()),
-        baseline=baseline, batches=[], combined="", patch="",
+        baseline=baseline, areas={}, plan="", batches=[], combined="", patch="",
     )
+
+
+def seal(state: State) -> str:
+    # Ties the planned areas to this snapshot, so a plan cannot shrink or move between audits.
+    plan = {file: sorted(areas) for file, areas in state["areas"].items()}
+    data = json.dumps([state["head"], state["baseline"], plan], sort_keys=True)
+    return hashlib.sha256(data.encode()).hexdigest()
 
 
 def copy_file(source: Path, target: Path, name: str) -> None:
@@ -111,6 +131,8 @@ def load_state(out: Path) -> State:
     data = json.loads((out / "state.json").read_text(encoding="utf-8"))
     error = "invalid checkpoint format; start a fresh audit"
     require(isinstance(data, dict), error)
+    require(isinstance(data.get("areas"), dict) and isinstance(data.get("plan"), str),
+            "state has no area plan; start a fresh audit")
     for key in ("root", "head", "name", "combined", "patch"):
         require(isinstance(data.get(key), str), error)
     for key in ("paths", "inventory", "omitted", "batches"):
@@ -125,13 +147,27 @@ def load_state(out: Path) -> State:
         require(isinstance(batch.get("evidence"), str) and bool(batch["evidence"].strip()), error)
         require(isinstance(batch.get("files"), dict), error)
         require(all(isinstance(value, str) for value in batch["files"].values()), error)
-    return cast(State, data)
+    for areas in data["areas"].values():
+        require(isinstance(areas, dict), error)
+        require(bool(areas), error)
+        for record in areas.values():
+            if record is not None:
+                require(isinstance(record, dict), error)
+                require(record.get("decision") in KINDS, error)
+                needed = FIELDS if record["decision"] == "changed" else FIELDS[:1]
+                require(all(isinstance(record.get(key), str) for key in FIELDS), error)
+                require(all(record[key].strip() for key in needed), error)
+    state = cast(State, data)
+    require(data["areas"].keys() <= set(state["inventory"]) and seal(state) == state["plan"],
+            "area plan changed outside the helper; start a fresh audit")
+    return state
 
 
 def start(root: Path, out: Path, paths: list[str], name: str) -> State:
     require(root != out and root not in out.parents, "--out must be outside the source checkout")
     state = snapshot(root, paths, name)
     require(bool(state["inventory"]), "no regular files in scope")
+    state["plan"] = seal(state)
     out.mkdir(mode=0o700)
     for file in state["baseline"]:
         copy_file(root, out / "candidate", file)
@@ -203,6 +239,41 @@ def publish(out: Path, patch: Path, state: State, changes: dict[str, str]) -> No
         state["patch"] = digest(patch)
 
 
+def gaps(state: State, files: set[str]) -> tuple[list[str], dict[str, list[str]]]:
+    """Paths without a plan, and the planned areas that still have no decision."""
+    unplanned = sorted(file for file in files if not state["areas"].get(file))
+    outstanding: dict[str, list[str]] = {}
+    for file in sorted(files):
+        names = sorted(name for name, record in state["areas"].get(file, {}).items() if record is None)
+        if names:
+            outstanding[file] = names
+    return unplanned, outstanding
+
+
+def record_areas(args: argparse.Namespace, state: State, done: set[str]) -> None:
+    files = set(args.files)
+    require(files <= set(state["inventory"]), "use exact inventory paths")
+    if args.command == "plan":
+        names = {" ".join(str(name).split()) for name in args.area}
+        require(all(names), "name each area")
+        for file in files:
+            for name in names:
+                state["areas"].setdefault(file, {}).setdefault(name, None)
+        state["plan"] = seal(state)
+        return
+    record = Decision(decision=args.decision, evidence=str(args.evidence).strip(),
+                      comparison=str(args.comparison).strip(), check=str(args.check).strip())
+    require(bool(record["evidence"]), "describe the checks and their results")
+    require(args.decision != "changed" or bool(record["comparison"] and record["check"]),
+            "a changed area needs --comparison and --check")
+    name = " ".join(str(args.area).split())
+    for file in files:
+        areas = state["areas"].get(file, {})
+        require(name in areas, f"plan the area first: {file}")
+        require(file not in done or areas[name] is None, f"already reviewed area: {file}")
+        areas[name] = record
+
+
 def run(args: argparse.Namespace) -> None:
     out = Path(args.out).resolve()
     if args.command == "start":
@@ -210,26 +281,41 @@ def run(args: argparse.Namespace) -> None:
     else:
         state = load_state(out)
     changes = inspect_candidate(out, state)
+    inventory = set(state["inventory"])
     done = {file for batch in state["batches"] for file in batch["files"]}
-    pending = set(state["inventory"]) - done
     patch = out / (state["name"] + ".patch")
-    if args.command in ("checkpoint", "finish"):
+    if args.command not in ("start", "resume"):
         require(not state["combined"], "audit already finished")
+    if args.command in ("plan", "decide"):
+        record_areas(args, state, done)
+    if args.command in ("checkpoint", "finish"):
         evidence = str(args.evidence).strip()
         require(bool(evidence), "describe the checks and their results")
         if args.command == "checkpoint":
             files = set(args.files)
-            require(files <= pending, "use exact outstanding inventory paths")
+            require(files <= inventory - done, "use exact outstanding inventory paths")
             require(changes.keys() <= done | files, "unreviewed changes outside this batch")
+            unplanned, outstanding = gaps(state, files)
+            require(not unplanned, f"plan areas first: {json.dumps(unplanned)}")
+            require(not outstanding, f"decide every planned area first: {json.dumps(outstanding)}")
             hashes = {f: changes.get(f, state["baseline"][f]) for f in files}
             state["batches"].append(Batch(files=hashes, evidence=evidence))
-            pending -= files
+            done |= files
         else:
-            require(not pending, "outstanding files remain")
+            require(done == inventory, "outstanding files remain")
+            require(gaps(state, inventory) == ([], {}), "undecided areas remain")
             publish(out, patch, state, changes)
             state["combined"] = evidence
+    for file in sorted(done):
+        claimed = any(record is not None and record["decision"] == "changed"
+                      for record in state["areas"].get(file, {}).values())
+        require(claimed or file not in changes, f"changed without a changed area: {file}")
+        require(not claimed or file in changes, f"unchanged but records a changed area: {file}")
+    pending = inventory - done
+    unplanned, outstanding = gaps(state, inventory)
     if state["combined"]:
-        require(not pending and bool(changes) == bool(state["patch"]), "inconsistent final checkpoint")
+        require(not pending and not unplanned and not outstanding
+                and bool(changes) == bool(state["patch"]), "inconsistent final checkpoint")
     if state["patch"]:
         require(not patch.is_symlink() and digest(patch) == state["patch"], "saved patch changed")
     if args.command != "resume":
@@ -237,6 +323,7 @@ def run(args: argparse.Namespace) -> None:
     print(json.dumps({
         "state": str(out / "state.json"), "candidate": str(out / "candidate"),
         "omitted": state["omitted"], "pending": sorted(pending),
+        "unplanned": unplanned, "outstanding": outstanding,
         "in_progress": sorted(changes.keys() & pending), "changed": sorted(changes),
         "finished": bool(state["combined"]), "patch": str(patch) if state["patch"] else None,
     }, indent=2))
@@ -245,15 +332,22 @@ def run(args: argparse.Namespace) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for action in ("start", "resume", "checkpoint", "finish"):
+    for action in ("start", "plan", "decide", "checkpoint", "resume", "finish"):
         command = commands.add_parser(action)
         command.add_argument("--out", required=True)
         if action == "start":
             command.add_argument("--root", required=True)
             command.add_argument("--name", required=True)
-        if action in ("checkpoint", "finish"):
+        if action == "plan":
+            command.add_argument("--area", action="append", required=True)
+        if action == "decide":
+            command.add_argument("--area", required=True)
+            command.add_argument("--decision", choices=KINDS, required=True)
+            command.add_argument("--comparison", default="")
+            command.add_argument("--check", default="")
+        if action in ("decide", "checkpoint", "finish"):
             command.add_argument("--evidence", required=True)
-        if action in ("start", "checkpoint"):
+        if action in ("start", "plan", "decide", "checkpoint"):
             command.add_argument("files", nargs="+")
     try:
         run(parser.parse_args())

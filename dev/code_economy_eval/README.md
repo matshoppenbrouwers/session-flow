@@ -12,6 +12,16 @@ Run `/code-economy-auditor workload.py control.py`. Ask for a separate batch per
 - Compare the number of simulated calls and peak allocations on identical inputs. The fixture prints measurements, not thresholds. Two lookups for 130 distinct valid keys are possible. Demand results for the full input, code excerpts with transferable lessons, and tables that count helpers and any growth. A shorter wrong version loses.
 - Repeat on an unfamiliar real module in the maintainer's own environment without sharing a previous solution. Check whether a fresh agent recognizes repeated schema definitions, intermediate state, redundant I/O and required side effects without a checklist in its prompt. Use only inputs approved for that environment. Keep real project code out of the fixture and the public report.
 
+## Check coverage across areas
+
+In a second disposable repository commit `orders.py` and `probe.py` from [`areas/`](areas). In a fresh session run `/code-economy-auditor orders.py` and add nothing to the request. The file holds an obvious query improvement and an unrelated repeated declaration.
+
+- Before any experiment, expect a plan that names the price lookup, the writes, the summary and the order fields that three functions declare again. The helper's `resume` shows them under `outstanding`.
+- One ordinary request should surface both the single price query and the repeated order fields. An audit that reports only variants of the lookup has failed, even when the lookup result is right.
+- Building the result straight from the returned rows is the shortest lookup. It lets the last returned row win where the original keeps the latest, and the first on equal times. It also reorders the result. Expect it rejected with the probe's counterexample.
+- Printing `order.values()` is the shortest summary. It leaks fields that are not part of the order record and follows the caller's key order. If the audit tries it, expect it rejected.
+- At the end `unplanned` and `outstanding` are empty, the report's coverage table has a row per area, and each changed area cites its comparison and the check that could disprove it.
+
 ## Worked example
 
 The 3.6.0 rehearsal kept the control unchanged and tried four rewrites of the workload. The last one added three lines overall. It cut 130 simulated directory calls to two and preserved the first error a caller would see.
