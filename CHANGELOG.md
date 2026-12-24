@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.6.3 (2026-12-23)
+
+### Code economy audits cover every area of a batch
+
+- `/code-economy-auditor` now names the separate jobs in each file before it experiments, such
+  as a declaration, a read, a transformation or a write, and records a decision for each one.
+  Before a checkpoint it compares that plan with the code no experiment touched.
+- The helper has two new commands. `plan` records the areas of a path and `decide` records a
+  decision for one area, for one path or for several that share a policy. `checkpoint` refuses
+  a path with no planned area or with an undecided one, and saves nothing. `resume` lists
+  `unplanned` paths and `outstanding` areas. `finish` checks them again before it writes a patch.
+- A changed file needs an area recorded as `changed`, with its comparison and the check that
+  could disprove it. A no-change audit can still finish, and a simple file needs only one area.
+  An area found later can be added until `finish` and stays outstanding until it is decided.
+- Before, any evidence text marked a whole batch of files as reviewed. An audit could finish
+  after trying variants of a single query and leave the rest of the files unexamined.
+- Limits: the helper checks that each area has a decision and never judges whether the decision
+  is right. An audit directory saved by 3.6.0 to 3.6.2 has no area plan and cannot be resumed.
+  Start a fresh audit and keep the old directory as evidence.
+
 ## 3.6.2 (2026-12-21)
 
 ### Goal mode only for covered items

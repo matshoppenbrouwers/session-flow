@@ -33,6 +33,29 @@ class AuditorContractTest(unittest.TestCase):
         self.assertRegex(workflow, r"progress\.md.*To resume.*verify snapshot identity")
         self.assertRegex(workflow, r"work is still pending.*withhold the patch")
 
+    def test_every_planned_area_needs_a_decision_before_its_file_is_checkpointed(self):
+        entry, workflow, artifacts = (
+            " ".join((SKILL / name).read_text(encoding="utf-8").split())
+            for name in ("SKILL.md", "references/workflow.md", "references/artifacts.md")
+        )
+        self.assertRegex(entry, r"Before choosing experiments, name the areas of every path.*"
+                                r"declarations, data access, transformations and side effects")
+        self.assertIn("nearby implementations, callers and relevant local history", entry)
+        self.assertRegex(entry, r"Variants of a single query cover only that query\. The other areas")
+        self.assertRegex(workflow, r"plan its areas before choosing experiments.*refuses the checkpoint "
+                                   r"while a planned area has no decision")
+        self.assertRegex(workflow, r"Review coverage before each checkpoint.*code no experiment touched.*"
+                                   r"keep going.*simpler alternative you considered and the concrete "
+                                   r"constraint.*comparison that selected it and the check that could "
+                                   r"disprove it.*share a decision.*minimum number of rewrites")
+        self.assertIn("missed opportunities as well as regressions", workflow)
+        for command in ("start", "plan", "decide", "checkpoint", "resume", "finish"):
+            with self.subTest(command=command):
+                self.assertIn(f'"$AUDIT" {command} --', artifacts)
+        self.assertRegex(artifacts, r"--decision changed.*--comparison.*--check.*--decision retained")
+        self.assertRegex(artifacts, r"never reads coverage out of the wording.*newly discovered area.*"
+                                    r"`unplanned`, `outstanding`.*every planned area has a decision")
+
     def test_entry_links_to_packaged_method_workflow_and_artifacts(self):
         entrypoint = SKILL / "SKILL.md"
         linked = {
@@ -71,8 +94,9 @@ class AuditorContractTest(unittest.TestCase):
         template = (SKILL / "references" / "report-template.md").read_text(encoding="utf-8")
         coverage = table_rows(template, "| Batch | Functional area and paths | Disposition | Evidence |")
         costs = table_rows(template, "| Functional area " + COMPARISON + " Savings |")
-        self.assertTrue(coverage)
+        self.assertGreaterEqual(len(coverage), 3, "show several areas of a path and a shared decision")
         self.assertTrue(all(len(row) == 4 and all(row) for row in coverage))
+        self.assertRegex(template, r"\nCoverage: .* paths and .* areas, with .* outstanding\.\n")
         self.assertGreaterEqual(len(costs), 2)
         self.assertTrue(all(len(row) == 6 and all(row) for row in costs))
         self.assertEqual(costs[-1][0], "Total")

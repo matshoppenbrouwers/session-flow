@@ -16,9 +16,9 @@ Base the audit on current working files, including uncommitted inputs, unless th
 
 ## Work through the inventory
 
-Inventory the entire scope before prioritizing. Work through every entry in independently verified batches, including functional areas of a large file. Checkpoint each batch with its coverage, evidence and next action so an interrupted audit can resume. Retain the original when no alternative earns its risks and costs.
+Inventory the entire scope before prioritizing. Before choosing experiments, name the areas of every path: the distinct jobs in a large file and the jobs that several files share. Include declarations, data access, transformations and side effects. Check nearby implementations, callers and relevant local history for a simpler design. Work through every entry in independently verified batches and record a decision for each area. Checkpoint each batch with its coverage, evidence and next action so an interrupted audit can resume. Retain the original when no alternative earns its risks and costs.
 
-Try at least two substantively different candidates per batch when feasible. Compare each iteration with the baseline and the strongest competing option. Challenge the apparent gain with targeted differential checks, including observable behavior, project conventions, business rules and framework reachability. Get an independent challenge for consequential or uncertain changes when authorized delegation is available. Judge gains by what a maintainer has to read and what the program has to do. Count the cost of any new abstraction and use line counts as evidence, without a target.
+Try at least two substantively different candidates per batch when feasible. Variants of a single query cover only that query. The other areas of the batch still need their own review. Compare each iteration with the baseline and the strongest competing option. Challenge the apparent gain with targeted differential checks, including observable behavior, project conventions, business rules and framework reachability. Get an independent challenge for consequential or uncertain changes when authorized delegation is available. Judge gains by what a maintainer has to read and what the program has to do. Count the cost of any new abstraction and use line counts as evidence, without a target.
 
 ## Verify and deliver
 

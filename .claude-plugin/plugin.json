@@ -1,6 +1,6 @@
 {
   "name": "session-flow",
-  "version": "3.6.2",
+  "version": "3.6.3",
   "description": "Session workflow orchestration for Claude Code. 17 skills cover project setup, issue triage, collaborative research and design, task planning, parallel agent delegation, post-implementation review, verification, architecture updates, work-root repair and release. Run standalone audits for code economy or security and liability. A versioned work root stores each project's work items and generates the sequence (backlog). Requires Python 3.9+ on the host.",
   "author": {
     "name": "hoponthestack",

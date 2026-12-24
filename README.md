@@ -298,7 +298,8 @@ without a work item or `/session-init`.
 
 The auditor inventories the whole scope, including uncommitted inputs. For large scopes it
 prioritizes batches, verifies each independently and records progress until it covers the full
-inventory. Give it the same private audit directory to resume. It works on copies outside the
+inventory. Before experimenting it names the separate jobs in each file, and it records a decision
+for every one of them before the file counts as reviewed. Give it the same private audit directory to resume. It works on copies outside the
 checkout and checks the combined recommendation against the original input.
 
 The dated Markdown report shows actual before and after code, costs, tests and counterexamples.

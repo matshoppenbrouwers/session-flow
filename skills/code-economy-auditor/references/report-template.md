@@ -8,9 +8,15 @@ State the request, exact source roots, revision and baseline identity. Describe 
 
 | Batch | Functional area and paths | Disposition | Evidence |
 | --- | --- | --- | --- |
-| batch | paths or inventory reference | accepted, retained, blocked or outstanding | check and result or reason |
+| batch | one planned area and its path | accepted, retained, blocked or outstanding | check and result or reason |
+| same batch | another area of the same path | retained | simpler alternative considered and the constraint that rules it out |
+| batch | shared area and the paths one policy covers | retained | the shared policy and the check that covers every path |
 
-Reconcile the scope totals with the private inventory. Show completed and outstanding counts. Describe the prerequisite and next action for any outstanding work.
+Give each planned area a row. A file with several areas has several rows. A simple file has one. Paths that share a decision share a row.
+
+Coverage: [reviewed] of [inventory] paths and [decided] of [planned] areas, with [changed] changed, [retained] retained and [outstanding] outstanding.
+
+Reconcile the scope totals with the private inventory and the planned areas. Show completed and outstanding counts. Describe the prerequisite and next action for any outstanding work.
 
 ## Comparison for [batch or whole audit]
 
